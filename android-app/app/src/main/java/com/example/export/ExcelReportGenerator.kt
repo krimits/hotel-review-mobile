@@ -120,7 +120,7 @@ object ExcelReportGenerator {
         rows.add(
             listOf(
                 ExcelCellData("Εύρος / Τοποθεσία", styleIndex = 3),
-                ExcelCellData(metadata.hotelLocation.ifBlank { "—" }),
+                ExcelCellData(sanitizeSpreadsheetText(metadata.hotelLocation.ifBlank { "—" })),
                 ExcelCellData("Έκδοση: $generatedStr")
             )
         )
@@ -135,7 +135,7 @@ object ExcelReportGenerator {
             rows.add(
                 listOf(
                     ExcelCellData("Επιτελική Σύνοψη", styleIndex = 3),
-                    ExcelCellData(metadata.executiveSummary, styleIndex = 5),
+                    ExcelCellData(sanitizeSpreadsheetText(metadata.executiveSummary), styleIndex = 5),
                     ExcelCellData("")
                 )
             )
@@ -287,7 +287,9 @@ object ExcelReportGenerator {
                     signal.rateChangePoints > 0 -> "+${signal.rateChangePoints} μ.π."
                     else -> "${signal.rateChangePoints} μ.π."
                 }
-                val topQuote = signal.evidence.firstOrNull()?.let { "«${it.quote}» (${it.propertyName})" } ?: "—"
+                val topQuote = signal.evidence.firstOrNull()?.let {
+                    "«${sanitizeSpreadsheetText(it.quote)}» (${it.propertyName})"
+                } ?: "—"
                 rows.add(
                     listOf(
                         ExcelCellData(signal.aspect.labelEl, styleIndex = 3),
@@ -352,7 +354,7 @@ object ExcelReportGenerator {
                         ExcelCellData("${rec.effortMinutes}", numericValue = rec.effortMinutes.toDouble()),
                         ExcelCellData("${rec.costEuros}", numericValue = rec.costEuros.toDouble()),
                         ExcelCellData(if (rec.isAnalysisConfirmed) "Επιβεβαιωμένη" else "Προς επιβεβαίωση"),
-                        ExcelCellData("«${rec.quote}»", styleIndex = 5)
+                        ExcelCellData(sanitizeSpreadsheetText(rec.quote), styleIndex = 5)
                     )
                 )
             }
@@ -388,7 +390,7 @@ object ExcelReportGenerator {
                         ExcelCellData(task.departmentNameEl),
                         ExcelCellData(task.title, styleIndex = 5),
                         ExcelCellData("${task.effortMinutes} λ. • ${task.costEuros}€"),
-                        ExcelCellData("«${task.quote}»", styleIndex = 5)
+                        ExcelCellData(sanitizeSpreadsheetText(task.quote), styleIndex = 5)
                     )
                 )
             }
@@ -473,7 +475,7 @@ object ExcelReportGenerator {
                 listOf(
                     ExcelCellData(dateFormat.format(Date(r.stayDateMillis))),
                     ExcelCellData(propName, styleIndex = 3),
-                    ExcelCellData(r.guestName, styleIndex = 3),
+                    ExcelCellData(sanitizeSpreadsheetText(r.guestName), styleIndex = 3),
                     ExcelCellData(r.sourceEnum.labelEl),
                     ExcelCellData(String.format(Locale.US, "%.1f", r.rating), numericValue = r.rating, styleIndex = 4),
                     ExcelCellData(r.sentimentEnum.labelEl),
@@ -481,9 +483,9 @@ object ExcelReportGenerator {
                     ExcelCellData(checkedLabel),
                     ExcelCellData(workflow.labelEl),
                     ExcelCellData(r.departmentEnums.joinToString(", ") { it.shortLabelEl }),
-                    ExcelCellData(r.summaryLine, styleIndex = 5),
-                    ExcelCellData(r.reviewText, styleIndex = 5),
-                    ExcelCellData(r.suggestedReply, styleIndex = 5)
+                    ExcelCellData(sanitizeSpreadsheetText(r.summaryLine), styleIndex = 5),
+                    ExcelCellData(sanitizeSpreadsheetText(r.reviewText), styleIndex = 5),
+                    ExcelCellData(sanitizeSpreadsheetText(r.suggestedReply), styleIndex = 5)
                 )
             )
         }
@@ -616,17 +618,50 @@ object ExcelReportGenerator {
         return sb.toString()
     }
 
-    private fun escapeXml(input: String): String {
+    internal fun sanitizeSpreadsheetText(input: String): String {
+        if (input.isEmpty()) return input
+        val firstNonWs = input.firstOrNull { ch -> ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' }
+        return if (firstNonWs == '=' || firstNonWs == '+' || firstNonWs == '-' || firstNonWs == '@') {
+            "'$input"
+        } else {
+            input
+        }
+    }
+
+    internal fun escapeXml(input: String): String {
+        if (input.isEmpty()) return ""
         val sb = StringBuilder(input.length)
-        for (ch in input) {
+        var i = 0
+        while (i < input.length) {
+            val ch = input[i]
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 < input.length && Character.isLowSurrogate(input[i + 1])) {
+                    val cp = Character.toCodePoint(ch, input[i + 1])
+                    if (cp <= 0x10FFFF) {
+                        sb.append(ch).append(input[i + 1])
+                    }
+                    i += 2
+                } else {
+                    sb.append('\uFFFD')
+                    i += 1
+                }
+                continue
+            }
+            if (Character.isLowSurrogate(ch)) {
+                sb.append('\uFFFD')
+                i += 1
+                continue
+            }
             when {
                 ch == '&' -> sb.append("&amp;")
                 ch == '<' -> sb.append("&lt;")
                 ch == '>' -> sb.append("&gt;")
                 ch == '"' -> sb.append("&quot;")
                 ch == '\'' -> sb.append("&apos;")
-                ch == '\n' || ch == '\r' || ch == '\t' || ch.code >= 0x20 -> sb.append(ch)
+                ch == '\n' || ch == '\r' || ch == '\t' -> sb.append(ch)
+                ch.code in 0x20..0xD7FF || ch.code in 0xE000..0xFFFD -> sb.append(ch)
             }
+            i += 1
         }
         return sb.toString()
     }

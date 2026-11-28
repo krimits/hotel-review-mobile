@@ -101,6 +101,45 @@ async function step(name, run) {
       assert.equal(await dialog.evaluate((d) => d.open), false);
     });
 
+    await step("search finds Μύκονος reviews, shows active filter banner, 3-step guide and English draft", async () => {
+      await page.locator('.nav-btn[data-view="home"]').click();
+      await page.locator('#main [data-action="review"]').nth(1).scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(OUT, "home-clean-cards.png") });
+      await page.locator('#main [data-action="inbox"][data-kind="pending"]').click();
+      await page.locator("#active-filter-bar").waitFor();
+      await page.locator('#active-filter-bar [data-action="clear-filters"]').click();
+      await page.locator("#review-search").fill("μύκονος");
+      await page.locator("#review-results").getByText("Aegean Blue Suites · Μύκονος").first().waitFor();
+      await page.screenshot({ path: path.join(OUT, "search-mykonos.png") });
+
+      await page.locator('#review-results [data-action="review"]').first().click();
+      const guideTitle = dialog.locator("text=Πώς κλείνει το περιστατικό");
+      await guideTitle.waitFor();
+      await guideTitle.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(OUT, "review-3steps-guide.png") });
+      await dialog.locator('[data-action="reply-lang"][data-value="en"]').click();
+      await dialog.locator('[data-action="draft-reply"]').click();
+      const replyVal = await dialog.locator("#reply-input").inputValue();
+      assert.match(replyVal, /regards/i);
+      await page.screenshot({ path: path.join(OUT, "review-3steps-en.png") });
+      await dialog.locator('[data-action="close-dialog"]').first().click();
+    });
+
+    await step("profile personalizes workspace and live alert toggles update topbar bell", async () => {
+      await page.locator('.nav-btn[data-view="profile"]').click();
+      const beforeBadge = Number(await page.locator("#alerts-badge").textContent());
+      await page.locator("#profile-manager").fill("Νίκος Παπαδόπουλος");
+      await page.locator("#profile-group").fill("Cyclades Hospitality");
+      await page.locator('#profile-form button[type="submit"]').click();
+      await page.locator(".profile-hero-card .avatar").getByText("ΝΠ").waitFor();
+      await page.locator(".profile-hero-card").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(OUT, "profile-hero.png") });
+      await page.locator("#setting-ratingDrop").uncheck();
+      const afterBadge = Number(await page.locator("#alerts-badge").textContent());
+      assert.ok(afterBadge < beforeBadge);
+      await page.screenshot({ path: path.join(OUT, "profile-personalized.png") });
+    });
+
     await step("no screen scrolls sideways at 360 px", async () => {
       await page.setViewportSize({ width: 360, height: 740 });
       for (const tab of ["home", "reviews", "tasks", "insights", "profile"]) {

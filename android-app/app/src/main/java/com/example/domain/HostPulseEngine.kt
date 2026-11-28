@@ -25,6 +25,7 @@ import com.example.model.SentimentType
 import com.example.model.TopicAspect
 import com.example.model.TopicPatternSignal
 import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -157,7 +158,7 @@ object HostPulseEngine {
     )
 
     fun norm(text: String): String {
-        val decomposed = Normalizer.normalize(text.lowercase(), Normalizer.Form.NFD)
+        val decomposed = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
         val noAccents = DIACRITICS_REGEX.replace(decomposed, "")
             .replace('ς', 'σ')
             .replace('’', '\'')
@@ -305,20 +306,30 @@ object HostPulseEngine {
                 cats = listOf(ActionCategory.STAFF)
             }
             for (cat in cats) {
-                if (issues.any {
-                        it.category == cat &&
-                            it.resolved == clause.resolved &&
-                            it.hypothetical == clause.hypothetical
-                    }
-                ) continue
                 val isUrgent = URGENT_REGEX.containsMatchIn(norm(clause.quote))
+                val clauseSeverity = if (isUrgent) 3 else 2
+                val existingIdx = issues.indexOfFirst {
+                    it.category == cat &&
+                        it.resolved == clause.resolved &&
+                        it.hypothetical == clause.hypothetical
+                }
+                if (existingIdx >= 0) {
+                    val existing = issues[existingIdx]
+                    if (clauseSeverity == 3 && existing.severity < 3) {
+                        issues[existingIdx] = existing.copy(
+                            severity = 3,
+                            quote = clause.quote
+                        )
+                    }
+                    continue
+                }
                 issues.add(
                     ReviewIssue(
                         category = cat,
                         quote = clause.quote,
                         resolved = clause.resolved,
                         hypothetical = clause.hypothetical,
-                        severity = if (isUrgent) 3 else 2
+                        severity = clauseSeverity
                     )
                 )
             }
@@ -351,6 +362,14 @@ object HostPulseEngine {
         analysis: ReviewAnalysisResult = analyzeReviewText(review.reviewText)
     ): ReviewWorkflowStatus {
         val pending = analysis.pendingIssues
+        if (review.resolved) {
+            val hasTasks = assignedTasks.any { it.reviewId == review.id }
+            return if (pending.isNotEmpty() || hasTasks) {
+                ReviewWorkflowStatus.DONE
+            } else {
+                ReviewWorkflowStatus.NO_ACTION
+            }
+        }
         if (pending.isEmpty()) return ReviewWorkflowStatus.NO_ACTION
         val matchingTasks = pending.map { issue ->
             val key = actionKey(review.id, issue.category)
@@ -599,91 +618,97 @@ object HostPulseEngine {
         val safeOverdueHours = rules.overdueHours.coerceIn(12, 168)
 
         // 1. Overdue assigned tasks (SLA exceeded)
-        assignedTasks
-            .filter { selectedPropertyId == HotelProperty.ALL_ID || it.propertyId == selectedPropertyId }
-            .forEach { task ->
-                if (!isTaskOverdue(task, rules, nowMillis)) return@forEach
-                val alertId = "overdue:${task.id}"
-                if (alertId in dismissedAlertIds) return@forEach
-                val hours = taskPendingHours(task, nowMillis)
-                alerts.add(
-                    OperationalAlert(
-                        id = alertId,
-                        kind = CriticalAlertKind.OVERDUE_TASK,
-                        severity = 3,
-                        propertyId = task.propertyId,
-                        propertyName = task.propertyName,
-                        departmentNameEl = task.departmentNameEl,
-                        reviewId = task.reviewId,
-                        taskId = task.id,
-                        title = "Εκπρόθεσμη εργασία (${hours}ω σε εκκρεμότητα)",
-                        detail = "${task.departmentNameEl} • ${task.title} (όριο SLA: ${safeOverdueHours}ω)",
-                        timestampMillis = task.createdAtMillis,
-                        hoursPending = hours
-                    )
-                )
-            }
-
-        // 2. Critical low ratings + 3. Urgent unassigned incidents
-        val scopedReviews = reviews.filter { r ->
-            selectedPropertyId == HotelProperty.ALL_ID ||
-                (reviewPropertyMap[r.id] ?: "p1") == selectedPropertyId
-        }
-        val assignedKeys = assignedTasks.map { it.key }.toSet()
-
-        for (review in scopedReviews) {
-            if (review.resolved) continue
-            val propId = reviewPropertyMap[review.id] ?: "p1"
-            val propName = HotelProperty.displayName(propId)
-            val analysis = analyzeReviewText(review.reviewText)
-
-            if (review.rating <= safeLowRating) {
-                val alertId = "low_rating:${review.id}"
-                if (alertId !in dismissedAlertIds) {
-                    val excerpt = review.reviewText.trim().take(110) +
-                        if (review.reviewText.trim().length > 110) "…" else ""
-                    val ratingStr = String.format(java.util.Locale.US, "%.1f", review.rating)
+        if (rules.enableOverdue) {
+            assignedTasks
+                .filter { selectedPropertyId == HotelProperty.ALL_ID || it.propertyId == selectedPropertyId }
+                .forEach { task ->
+                    if (!isTaskOverdue(task, rules, nowMillis)) return@forEach
+                    val alertId = "overdue:${task.id}"
+                    if (alertId in dismissedAlertIds) return@forEach
+                    val hours = taskPendingHours(task, nowMillis)
                     alerts.add(
                         OperationalAlert(
                             id = alertId,
-                            kind = CriticalAlertKind.LOW_RATING,
-                            severity = if (review.rating <= 3.5) 3 else 2,
-                            propertyId = propId,
-                            propertyName = propName,
-                            departmentNameEl = analysis.pendingIssues.firstOrNull()?.category?.departmentNameEl
-                                ?: review.departmentEnums.firstOrNull()?.shortLabelEl,
-                            reviewId = review.id,
-                            taskId = null,
-                            title = "Κρίσιμη χαμηλή βαθμολογία ($ratingStr/10)",
-                            detail = "${review.guestName} • «$excerpt»",
-                            timestampMillis = review.stayDateMillis
+                            kind = CriticalAlertKind.OVERDUE_TASK,
+                            severity = 3,
+                            propertyId = task.propertyId,
+                            propertyName = task.propertyName,
+                            departmentNameEl = task.departmentNameEl,
+                            reviewId = task.reviewId,
+                            taskId = task.id,
+                            title = "Εκπρόθεσμη εργασία (${hours}ω σε εκκρεμότητα)",
+                            detail = "${task.departmentNameEl} • ${task.title} (όριο SLA: ${safeOverdueHours}ω)",
+                            timestampMillis = task.createdAtMillis,
+                            hoursPending = hours
                         )
                     )
                 }
-                continue
-            }
+        }
 
-            val urgentUnassigned = analysis.pendingIssues.firstOrNull { issue ->
-                issue.severity == 3 && actionKey(review.id, issue.category) !in assignedKeys
+        // 2. Critical low ratings + 3. Urgent unassigned incidents
+        if (rules.enableLowRating || rules.enableUrgent) {
+            val scopedReviews = reviews.filter { r ->
+                selectedPropertyId == HotelProperty.ALL_ID ||
+                    (reviewPropertyMap[r.id] ?: "p1") == selectedPropertyId
             }
-            if (urgentUnassigned != null) {
-                val alertId = "urgent:${review.id}"
-                if (alertId !in dismissedAlertIds) {
-                    alerts.add(
-                        OperationalAlert(
-                            id = alertId,
-                            kind = CriticalAlertKind.URGENT_UNASSIGNED,
-                            severity = 3,
-                            propertyId = propId,
-                            propertyName = propName,
-                            departmentNameEl = urgentUnassigned.category.departmentNameEl,
-                            reviewId = review.id,
-                            taskId = null,
-                            title = "Επείγον περιστατικό χωρίς ανάθεση (${urgentUnassigned.category.departmentNameEl})",
-                            detail = "${review.guestName} • «${urgentUnassigned.quote}»",
-                            timestampMillis = review.stayDateMillis
+            val assignedKeys = assignedTasks.map { it.key }.toSet()
+
+            for (review in scopedReviews) {
+                if (review.resolved) continue
+                val propId = reviewPropertyMap[review.id] ?: "p1"
+                val propName = HotelProperty.displayName(propId)
+                val analysis = analyzeReviewText(review.reviewText)
+
+                if (rules.enableLowRating && review.rating <= safeLowRating) {
+                    val lowId = "low_rating:${review.id}"
+                    if (lowId !in dismissedAlertIds) {
+                        val excerpt = review.reviewText.trim().take(110) +
+                            if (review.reviewText.trim().length > 110) "…" else ""
+                        val ratingStr = String.format(Locale.US, "%.1f", review.rating)
+                        alerts.add(
+                            OperationalAlert(
+                                id = lowId,
+                                kind = CriticalAlertKind.LOW_RATING,
+                                severity = if (review.rating <= 3.5) 3 else 2,
+                                propertyId = propId,
+                                propertyName = propName,
+                                departmentNameEl = analysis.pendingIssues.firstOrNull()?.category?.departmentNameEl
+                                    ?: review.departmentEnums.firstOrNull()?.shortLabelEl,
+                                reviewId = review.id,
+                                taskId = null,
+                                title = "Κρίσιμη χαμηλή βαθμολογία ($ratingStr/10)",
+                                detail = "${review.guestName} • «$excerpt»",
+                                timestampMillis = review.stayDateMillis
+                            )
                         )
-                    )
+                        continue
+                    }
+                }
+
+                if (rules.enableUrgent) {
+                    val urgentUnassigned = analysis.pendingIssues.firstOrNull { issue ->
+                        issue.severity == 3 && actionKey(review.id, issue.category) !in assignedKeys
+                    }
+                    if (urgentUnassigned != null) {
+                        val alertId = "urgent:${review.id}"
+                        if (alertId !in dismissedAlertIds) {
+                            alerts.add(
+                                OperationalAlert(
+                                    id = alertId,
+                                    kind = CriticalAlertKind.URGENT_UNASSIGNED,
+                                    severity = 3,
+                                    propertyId = propId,
+                                    propertyName = propName,
+                                    departmentNameEl = urgentUnassigned.category.departmentNameEl,
+                                    reviewId = review.id,
+                                    taskId = null,
+                                    title = "Επείγον περιστατικό χωρίς ανάθεση (${urgentUnassigned.category.departmentNameEl})",
+                                    detail = "${review.guestName} • «${urgentUnassigned.quote}»",
+                                    timestampMillis = review.stayDateMillis
+                                )
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -701,25 +726,43 @@ object HostPulseEngine {
         )
     }
 
-    fun draftTemplateReply(review: HotelReview, analysis: ReviewAnalysisResult = analyzeReviewText(review.reviewText)): String {
-        return if (review.languageEnum == ReviewLanguage.EN) {
+    fun buildFallbackReply(
+        guestName: String,
+        language: ReviewLanguage,
+        reviewText: String,
+        analysis: ReviewAnalysisResult = analyzeReviewText(reviewText)
+    ): String {
+        val safeGuest = guestName.trim().ifBlank {
+            if (language == ReviewLanguage.EN) "Guest" else "Επισκέπτη"
+        }
+        return if (language == ReviewLanguage.EN) {
             when {
                 analysis.pendingIssues.isNotEmpty() ->
-                    "Dear ${review.guestName}, thank you for sharing your feedback. We sincerely apologize for the issue you experienced and our team is inspecting it right away to ensure a seamless stay next time."
+                    "Dear $safeGuest, thank you for sharing your feedback. We sincerely apologize for the issue you experienced and our team is inspecting it right away to ensure a seamless stay next time."
                 analysis.triageCategory == ReviewTriageCategory.REAL_RESOLVED ->
-                    "Dear ${review.guestName}, we are glad our team resolved the issue promptly during your stay. Thank you for your patience and kind feedback!"
+                    "Dear $safeGuest, we are glad our team resolved the issue promptly during your stay. Thank you for your patience and kind feedback!"
                 else ->
-                    "Dear ${review.guestName}, thank you so much for your review! Your feedback helps our team keep delivering memorable Greek hospitality."
+                    "Dear $safeGuest, thank you so much for your review! Your feedback helps our team keep delivering memorable Greek hospitality."
             }
         } else {
             when {
                 analysis.pendingIssues.isNotEmpty() ->
-                    "Αγαπητέ/ή ${review.guestName}, σας ευχαριστούμε που μοιραστήκατε την εμπειρία σας. Λυπούμαστε για το ζήτημα που περιγράφετε — το αρμόδιο τμήμα μας έχει ήδη ενημερωθεί για την άμεση αντιμετώπισή του."
+                    "Αγαπητέ/ή $safeGuest, σας ευχαριστούμε που μοιραστήκατε την εμπειρία σας. Λυπούμαστε για το ζήτημα που περιγράφετε — το αρμόδιο τμήμα μας έχει ήδη ενημερωθεί για την άμεση αντιμετώπισή του."
                 analysis.triageCategory == ReviewTriageCategory.REAL_RESOLVED ->
-                    "Αγαπητέ/ή ${review.guestName}, χαιρόμαστε που το ζήτημα αντιμετωπίστηκε άμεσα κατά τη διαμονή σας. Σας ευχαριστούμε για την υπομονή και τα θετικά σας σχόλια!"
+                    "Αγαπητέ/ή $safeGuest, χαιρόμαστε που το ζήτημα αντιμετωπίστηκε άμεσα κατά τη διαμονή σας. Σας ευχαριστούμε για την υπομονή και τα θετικά σας σχόλια!"
                 else ->
-                    "Αγαπητέ/ή ${review.guestName}, σας ευχαριστούμε θερμά για την αξιολόγησή σας! Τα σχόλιά σας βοηθούν την ομάδα μας να βελτιώνει διαρκώς τη φιλοξενία μας."
+                    "Αγαπητέ/ή $safeGuest, σας ευχαριστούμε θερμά για την αξιολόγησή σας! Τα σχόλιά σας βοηθούν την ομάδα μας να βελτιώνει διαρκώς τη φιλοξενία μας."
             }
         }
     }
+
+    fun draftTemplateReply(
+        review: HotelReview,
+        analysis: ReviewAnalysisResult = analyzeReviewText(review.reviewText)
+    ): String = buildFallbackReply(
+        guestName = review.guestName,
+        language = review.languageEnum,
+        reviewText = review.reviewText,
+        analysis = analysis
+    )
 }

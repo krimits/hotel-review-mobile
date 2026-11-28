@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.model.ActionCategory
 import com.example.model.ActionTaskStatus
 import com.example.model.AlertRulesConfig
@@ -12,6 +13,7 @@ import com.example.model.PriorityWeights
 import com.example.model.TaskDepartmentNote
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 
 data class OperationalSnapshot(
     val reviewPropertyMap: Map<String, String> = emptyMap(),
@@ -21,35 +23,57 @@ data class OperationalSnapshot(
     val limits: PlanLimits = PlanLimits(),
     val alertRules: AlertRulesConfig = AlertRulesConfig(),
     val dismissedAlertIds: Set<String> = emptySet(),
-    val demoReviews: List<HotelReview>? = null
+    val demoReviews: List<HotelReview>? = null,
+    val demoHotelName: String? = null,
+    val demoHotelLocation: String? = null
 )
 
 /**
  * Persists operational workflow state (property assignments, mandatory human
  * analysis confirmations, assigned tasks & status transitions, priority weights,
- * daily plan limits, and local Demo Mode reviews) in private SharedPreferences,
+ * daily plan limits, and local Demo Mode reviews/profile) in private SharedPreferences,
  * keeping Cloud Firestore rules 100% intact.
  */
 class OperationalStateStore(
     context: Context,
     scopeKey: String
 ) {
+    private val prefName = "hotel_pulse_ops_$scopeKey"
     private val prefs = context.applicationContext.getSharedPreferences(
-        "hotel_pulse_ops_$scopeKey",
+        prefName,
         Context.MODE_PRIVATE
     )
 
+    fun stageSnapshot(snapshot: OperationalSnapshot) {
+        stagedSnapshots[prefName] = snapshot
+    }
+
+    fun flushStaged(snapshot: OperationalSnapshot) {
+        val encoded = encodeSnapshot(snapshot)
+        prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
+        stagedSnapshots.remove(prefName, snapshot)
+    }
+
     fun load(): OperationalSnapshot {
+        stagedSnapshots.remove(prefName)?.let { pending ->
+            val encoded = encodeSnapshot(pending)
+            prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
+        }
         val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return OperationalSnapshot()
-        return runCatching { decodeSnapshot(raw) }.getOrElse { OperationalSnapshot() }
+        return runCatching { decodeSnapshot(raw) }.getOrElse { error ->
+            Log.w(STORE_TAG, "Failed to decode operational snapshot for $prefName; using defaults", error)
+            OperationalSnapshot()
+        }
     }
 
     fun save(snapshot: OperationalSnapshot) {
+        stagedSnapshots.remove(prefName)
         val encoded = encodeSnapshot(snapshot)
         prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
     }
 
     fun clear() {
+        stagedSnapshots.remove(prefName)
         prefs.edit().remove(KEY_SNAPSHOT).apply()
     }
 
@@ -107,9 +131,19 @@ class OperationalStateStore(
         root.put("maxBudgetEuros", s.limits.maxBudgetEuros)
         root.put("alertLowRatingThreshold", s.alertRules.lowRatingThreshold)
         root.put("alertOverdueHours", s.alertRules.overdueHours)
+        root.put("alertEnableOverdue", s.alertRules.enableOverdue)
+        root.put("alertEnableLowRating", s.alertRules.enableLowRating)
+        root.put("alertEnableUrgent", s.alertRules.enableUrgent)
         val dismissedArr = JSONArray()
         s.dismissedAlertIds.forEach { dismissedArr.put(it) }
         root.put("dismissedAlertIds", dismissedArr)
+
+        if (s.demoHotelName != null) {
+            root.put("demoHotelName", s.demoHotelName)
+        }
+        if (s.demoHotelLocation != null) {
+            root.put("demoHotelLocation", s.demoHotelLocation)
+        }
 
         if (s.demoReviews != null) {
             val revArr = JSONArray()
@@ -259,6 +293,17 @@ class OperationalStateStore(
             }
         }
 
+        val demoHotelName = if (root.has("demoHotelName") && !root.isNull("demoHotelName")) {
+            root.optString("demoHotelName").trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+        val demoHotelLocation = if (root.has("demoHotelLocation") && !root.isNull("demoHotelLocation")) {
+            root.optString("demoHotelLocation").trim()
+        } else {
+            null
+        }
+
         return OperationalSnapshot(
             reviewPropertyMap = propMap,
             checkedReviewIds = checked,
@@ -273,14 +318,21 @@ class OperationalStateStore(
             ),
             alertRules = AlertRulesConfig(
                 lowRatingThreshold = root.optDouble("alertLowRatingThreshold", 4.5).coerceIn(1.0, 9.0),
-                overdueHours = root.optInt("alertOverdueHours", 48).coerceIn(12, 168)
+                overdueHours = root.optInt("alertOverdueHours", 48).coerceIn(12, 168),
+                enableOverdue = root.optBoolean("alertEnableOverdue", true),
+                enableLowRating = root.optBoolean("alertEnableLowRating", true),
+                enableUrgent = root.optBoolean("alertEnableUrgent", true)
             ),
             dismissedAlertIds = dismissedAlerts,
-            demoReviews = demoReviews
+            demoReviews = demoReviews,
+            demoHotelName = demoHotelName,
+            demoHotelLocation = demoHotelLocation
         )
     }
 
     companion object {
+        private const val STORE_TAG = "OperationalStateStore"
         private const val KEY_SNAPSHOT = "ops_snapshot_v2"
+        private val stagedSnapshots = ConcurrentHashMap<String, OperationalSnapshot>()
     }
 }

@@ -24,12 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.filled.TrendingDown
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.FormatQuote
 import androidx.compose.material.icons.filled.IosShare
-import androidx.compose.material.icons.filled.OpenInNew
-import androidx.compose.material.icons.filled.TrendingDown
-import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -324,7 +324,7 @@ fun PatternsScreen(
                                     .testTag("pattern_open_review_${item.reviewId}_$idx")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.OpenInNew,
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -448,7 +448,8 @@ private fun PatternSignalCard(
                     ) {
                         if (delta != null) {
                             Icon(
-                                imageVector = if (delta > 0) Icons.Filled.TrendingUp else Icons.Filled.TrendingDown,
+                                imageVector = if (delta > 0) Icons.AutoMirrored.Filled.TrendingUp
+                                else Icons.AutoMirrored.Filled.TrendingDown,
                                 contentDescription = null,
                                 tint = deltaColor,
                                 modifier = Modifier.size(14.dp)

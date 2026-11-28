@@ -49,7 +49,7 @@
     <string name="patterns_subtitle">Εντοπισμός επαναλαμβανόμενων αρνητικών θεμάτων σε παράθυρα 7–60 ημερών με άμεση πρόσβαση στα αποσπάσματα.</string>
 
     <!-- Reviews & 4-Category Triage -->
-    <string name="reviews_search_hint">Αναζήτηση πελάτη, καταλύματος, κειμένου…</string>
+    <string name="reviews_search_hint">Αναζήτηση λέξης, περιοχής (π.χ. Μύκονος), πελάτη ή πηγής…</string>
     <string name="filter_all">Όλες</string>
     <string name="filter_positive">Θετικές</string>
     <string name="filter_neutral">Ουδέτερες</string>

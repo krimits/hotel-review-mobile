@@ -1,21 +1,26 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Project-specific ProGuard / R8 keep rules for Hotel Pulse
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
+-keepattributes SourceFile,LineNumberTable
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Preserve Kotlin metadata for reflection / enum entries
+-keep class kotlin.Metadata { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Keep Firestore-mapped domain models & enums
+-keep class com.example.model.** { *; }
+-keepclassmembers enum com.example.model.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
+
+# Firebase Firestore reflection models & annotations
+-keep @androidx.annotation.Keep class * { *; }
+-keepnames class com.google.firebase.firestore.** { *; }
+
+# AndroidX Credentials & Google Identity Services
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+
+# org.json (bundled in Android framework, keep safe if referenced)
+-dontwarn org.json.**
+-keep class org.json.** { *; }

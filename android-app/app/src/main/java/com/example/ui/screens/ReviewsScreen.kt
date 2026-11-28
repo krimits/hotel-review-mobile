@@ -57,6 +57,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -88,6 +90,7 @@ import com.example.model.HotelReview
 import com.example.model.RecommendedAction
 import com.example.model.ReviewSource
 import com.example.model.ReviewTriageCategory
+import com.example.model.ReviewWorkflowStatus
 import com.example.model.SentimentType
 import com.example.model.TopicAspect
 import com.example.ui.theme.SentimentNegative
@@ -142,6 +145,23 @@ fun ReviewsScreen(
         ?: reviews.firstOrNull { it.id == activeDetailReviewId }
     val dateFormat = remember { SimpleDateFormat("dd/MM/yyyy", Locale.forLanguageTag("el-GR")) }
 
+    val quickSearchSuggestions = remember {
+        listOf("Μύκονος", "Κλιματισμός", "Καθαριότητα", "Booking.com", "Wi-Fi")
+    }
+    val activeFilterParts = remember(filterState) {
+        buildList {
+            if (filterState.searchQuery.isNotBlank()) add("«${filterState.searchQuery.trim()}»")
+            filterState.triageFilter?.let { add(it.labelEl) }
+            filterState.sentimentFilter?.let { add("Συναίσθημα: ${it.labelEl}") }
+            filterState.departmentFilter?.let { add("Τμήμα: ${it.shortLabelEl}") }
+            filterState.topicFilter?.let { add("Θέμα: ${it.labelEl}") }
+            filterState.sourceFilter?.let { add("Πηγή: ${it.labelEl}") }
+            if (filterState.onlyUnresolved) add("Μόνο εκκρεμή")
+            if (filterState.needsConfirmationOnly) add("Προς επιβεβαίωση")
+        }
+    }
+    val hasAnyActiveFilter = activeFilterParts.isNotEmpty()
+
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(
             modifier = Modifier
@@ -169,7 +189,51 @@ fun ReviewsScreen(
                     .testTag("reviews_search_input")
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // Quick-Search Suggestion Chips (discoverability for location, topic, department & source)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Δοκιμάστε:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                quickSearchSuggestions.forEachIndexed { idx, term ->
+                    val isMatchingQuery = filterState.searchQuery.trim().equals(term, ignoreCase = true)
+                    SuggestionChip(
+                        onClick = {
+                            onSearchChange(if (isMatchingQuery) "" else term)
+                        },
+                        label = {
+                            Text(
+                                text = term,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        colors = SuggestionChipDefaults.suggestionChipColors(
+                            containerColor = if (isMatchingQuery) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            labelColor = if (isMatchingQuery) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        ),
+                        modifier = Modifier.testTag("quick_search_chip_$idx")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
 
             // 4-Category Triage & Operational Filter Row
             Row(
@@ -179,10 +243,7 @@ fun ReviewsScreen(
                     .horizontalScroll(rememberScrollState())
             ) {
                 FilterChip(
-                    selected = filterState.triageFilter == null &&
-                        filterState.sentimentFilter == null &&
-                        !filterState.onlyUnresolved &&
-                        !filterState.needsConfirmationOnly,
+                    selected = !hasAnyActiveFilter,
                     onClick = onClearAllFilters,
                     label = { Text(stringResource(R.string.filter_all)) }
                 )
@@ -256,7 +317,7 @@ fun ReviewsScreen(
                 filterState.topicFilter != null ||
                 filterState.sourceFilter != null
             if (hasContextFilter) {
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
@@ -278,6 +339,46 @@ fun ReviewsScreen(
                             onClick = { onSourceFilterChange(null) },
                             label = { Text("Πηγή: ${src.labelEl} ✕") }
                         )
+                    }
+                }
+            }
+
+            // Prominent Active Filter Context Banner above the review list
+            if (hasAnyActiveFilter) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("active_filter_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Ενεργό φίλτρο: ${activeFilterParts.joinToString(" • ")} (${reviews.size} κριτικές)",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(
+                            onClick = onClearAllFilters,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            modifier = Modifier.testTag("clear_all_filters_button")
+                        ) {
+                            Text(
+                                text = "Καθαρισμός όλων",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                            )
+                        }
                     }
                 }
             }
@@ -320,9 +421,12 @@ fun ReviewsScreen(
                     }
                 } else {
                     items(reviews, key = { it.id }) { review ->
+                        val propId = reviewPropertyMap[review.id]
+                        val propDisplay = HotelProperty.byId(propId)?.displayLabel
+                            ?: HotelProperty.displayName(propId)
                         ReviewItemCard(
                             review = review,
-                            propertyName = HotelProperty.displayName(reviewPropertyMap[review.id]),
+                            propertyName = propDisplay,
                             isConfirmed = review.id in checkedReviewIds,
                             assignedTasks = assignedTasks,
                             dateText = dateFormat.format(Date(review.stayDateMillis)),
@@ -366,9 +470,12 @@ fun ReviewsScreen(
     if (activeReview != null && activeDetailReviewId != null) {
         val reviewRecs = recommendations.filter { it.reviewId == activeReview.id }
         val reviewTasks = assignedTasks.filter { it.reviewId == activeReview.id }
+        val detailPropId = reviewPropertyMap[activeReview.id]
+        val detailPropDisplay = HotelProperty.byId(detailPropId)?.displayLabel
+            ?: HotelProperty.displayName(detailPropId)
         ReviewDetailSheet(
             review = activeReview,
-            propertyName = HotelProperty.displayName(reviewPropertyMap[activeReview.id]),
+            propertyName = detailPropDisplay,
             isConfirmed = activeReview.id in checkedReviewIds,
             reviewRecommendations = reviewRecs,
             reviewTasks = reviewTasks,
@@ -410,7 +517,7 @@ private fun ReviewItemCard(
     val analysis = remember(review.id, review.reviewText) {
         HostPulseEngine.analyzeReviewText(review.reviewText)
     }
-    val workflow = remember(review.id, assignedTasks, analysis) {
+    val workflow = remember(review.id, review.resolved, assignedTasks, analysis) {
         HostPulseEngine.reviewWorkflowStatus(review, assignedTasks, analysis)
     }
     val sentimentColor = when (review.sentimentEnum) {
@@ -482,7 +589,7 @@ private fun ReviewItemCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // 4-Category Triage Badge
+                // 1) 4-Category Triage Badge
                 Surface(
                     color = triageColor.copy(alpha = 0.14f),
                     shape = CircleShape
@@ -495,35 +602,95 @@ private fun ReviewItemCard(
                     )
                 }
 
-                // Human Confirmation / Workflow Status Badge
-                if (analysis.pendingIssues.isNotEmpty()) {
-                    Surface(
-                        color = if (isConfirmed) SentimentPositive.copy(alpha = 0.12f)
-                        else SentimentNeutral.copy(alpha = 0.14f),
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = if (isConfirmed) "✓ Ελέγχθηκε • ${workflow.labelEl}" else "Προς έλεγχο",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isConfirmed) SentimentPositive else SentimentNeutral,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                // 2) Single Unified Next-Step Chip
+                when {
+                    review.resolved || workflow == ReviewWorkflowStatus.DONE -> {
+                        Surface(
+                            color = SentimentPositive.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "✓ Ολοκληρώθηκε",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = SentimentPositive,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
-                } else {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = CircleShape
-                    ) {
-                        Text(
-                            text = "0 εκκρεμείς ενέργειες",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+
+                    analysis.pendingIssues.isEmpty() -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Χωρίς εκκρεμότητα",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    !isConfirmed -> {
+                        Surface(
+                            color = SentimentNeutral.copy(alpha = 0.15f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Βήμα 1: Επιβεβαίωση",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = SentimentNeutral,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    workflow == ReviewWorkflowStatus.AWAITING -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Βήμα 2: Προς ανάθεση",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    workflow == ReviewWorkflowStatus.ASSIGNED -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Ανατέθηκε",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    workflow == ReviewWorkflowStatus.IN_PROGRESS -> {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Σε εξέλιξη",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
 
-                review.departmentEnums.take(2).forEach { dept ->
+                // 3) At most 1 primary department chip
+                review.departmentEnums.firstOrNull()?.let { dept ->
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = CircleShape
@@ -781,6 +948,9 @@ private fun ReviewDetailSheet(
     val analysis = remember(review.id, review.reviewText) {
         HostPulseEngine.analyzeReviewText(review.reviewText)
     }
+    val workflow = remember(review.id, review.resolved, reviewTasks, analysis) {
+        HostPulseEngine.reviewWorkflowStatus(review, reviewTasks, analysis)
+    }
     var editableReply by remember(review.id, review.suggestedReply) {
         mutableStateOf(review.suggestedReply)
     }
@@ -902,6 +1072,15 @@ private fun ReviewDetailSheet(
                     }
                 }
             }
+
+            // 3-Step Resolution Guide Card
+            ResolutionStepsGuideCard(
+                hasPendingIssues = analysis.pendingIssues.isNotEmpty(),
+                isConfirmed = isConfirmed,
+                isWorkDone = review.resolved || workflow == ReviewWorkflowStatus.DONE,
+                workflow = workflow,
+                hasSavedReply = review.suggestedReply.isNotBlank()
+            )
 
             // Human-in-the-loop Confirmation Gate + Inline Pending Actions
             if (analysis.pendingIssues.isNotEmpty()) {
@@ -1180,3 +1359,150 @@ private fun ReviewDetailSheet(
         )
     }
 }
+
+@Composable
+private fun ResolutionStepsGuideCard(
+    hasPendingIssues: Boolean,
+    isConfirmed: Boolean,
+    isWorkDone: Boolean,
+    workflow: ReviewWorkflowStatus,
+    hasSavedReply: Boolean
+) {
+    val step1Done = !hasPendingIssues || isConfirmed || isWorkDone
+    val step1Active = hasPendingIssues && !isConfirmed && !isWorkDone
+
+    val step2Done = !hasPendingIssues || isWorkDone
+    val step2Active = hasPendingIssues && isConfirmed && !isWorkDone
+
+    val step3Done = hasSavedReply
+    val step3Active = step1Done && step2Done && !hasSavedReply
+
+    val step2StatusLabel = when {
+        !hasPendingIssues -> "Δεν απαιτείται"
+        isWorkDone -> "✓ Ολοκληρώθηκε"
+        workflow == ReviewWorkflowStatus.IN_PROGRESS -> "Σε εξέλιξη"
+        workflow == ReviewWorkflowStatus.ASSIGNED -> "Ανατέθηκε"
+        step2Active -> "Τρέχον βήμα"
+        else -> "Μετά το ①"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+        ),
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("resolution_steps_guide_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "Πορεία Επίλυσης (3 Βήματα)",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+
+            ResolutionStepRow(
+                stepBadge = "①",
+                title = "Επιβεβαίωση ανάλυσης",
+                subtitle = "Ο υπεύθυνος ελέγχει ότι το απόσπασμα ευσταθεί",
+                statusLabel = when {
+                    !hasPendingIssues -> "Δεν απαιτείται"
+                    step1Done -> "✓ Ελέγχθηκε"
+                    else -> "Τρέχον βήμα"
+                },
+                isDone = step1Done,
+                isActive = step1Active
+            )
+
+            ResolutionStepRow(
+                stepBadge = "②",
+                title = "Ανάθεση & ολοκλήρωση εργασίας",
+                subtitle = "Ανάθεση στο αρμόδιο τμήμα & κλείσιμο εκκρεμότητας",
+                statusLabel = step2StatusLabel,
+                isDone = step2Done,
+                isActive = step2Active
+            )
+
+            ResolutionStepRow(
+                stepBadge = "③",
+                title = "Απάντηση στον επισκέπτη",
+                subtitle = "Προαιρετική σύνταξη/αποθήκευση απάντησης EL/EN",
+                statusLabel = if (step3Done) "✓ Έτοιμη" else "Προαιρετικό",
+                isDone = step3Done,
+                isActive = step3Active
+            )
+        }
+    }
+}
+
+@Composable
+private fun ResolutionStepRow(
+    stepBadge: String,
+    title: String,
+    subtitle: String,
+    statusLabel: String,
+    isDone: Boolean,
+    isActive: Boolean
+) {
+    val containerColor = when {
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+        isDone -> SentimentPositive.copy(alpha = 0.08f)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f)
+    }
+    val accentColor = when {
+        isDone -> SentimentPositive
+        isActive -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(containerColor)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(
+                text = if (isDone) "✓" else stepBadge,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = accentColor
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Surface(
+            color = accentColor.copy(alpha = 0.14f),
+            shape = CircleShape
+        ) {
+            Text(
+                text = statusLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                color = accentColor,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+    }
+}
+

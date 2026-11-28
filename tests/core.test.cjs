@@ -292,3 +292,85 @@ test("assigned tasks support inter-department internal notes with schema validat
   assert.equal(core.addTaskNote(data, task.id, { fromDept: "Συντήρηση", toDept: "Υποδοχή", text: "   " }), null);
   assert.equal(core.validStoredState(clone(data)), true);
 });
+
+test("search matches Greek property locations (e.g. Μύκονος), sources and departments", () => {
+  const data = core.seedState();
+  const mykonos = data.reviews.filter((r) => core.reviewMatchesQuery(r, "μύκονος"));
+  const mykonosNoAccent = data.reviews.filter((r) => core.reviewMatchesQuery(r, "μυκονος"));
+  assert.ok(mykonos.length > 0);
+  assert.equal(mykonos.length, mykonosNoAccent.length);
+  assert.ok(mykonos.every((r) => r.p === "p1"));
+
+  const booking = data.reviews.filter((r) => core.reviewMatchesQuery(r, "booking"));
+  assert.ok(booking.length > 0);
+  assert.ok(booking.every((r) => core.sourceOf(r) === "booking"));
+});
+
+test("same-category urgent clauses upgrade severity and preserve Greek ό,τι and negations", () => {
+  const data = core.seedState();
+  const review6 = data.reviews.find((r) => r.id === 6);
+  const analysis6 = core.analyze(review6.text);
+  const cleanIssue = analysis6.pending.find((i) => i.category === "clean");
+  assert.ok(cleanIssue);
+  assert.equal(cleanIssue.severity, 3);
+  assert.match(cleanIssue.quote, /μούχλα/);
+
+  const oti = core.analyze("Είναι πανάκριβο για ό,τι προσφέρει.");
+  assert.ok(oti.pending.some((i) => i.quote.includes("ό,τι")));
+
+  const negatedNoise = core.analyze("Πολύ όμορφη διαμονή, καθόλου θόρυβος το βράδυ.");
+  assert.equal(negatedNoise.pending.length, 0);
+});
+
+test("bilingual reply drafts support Greek and English with personalized manager signature", () => {
+  const data = core.seedState();
+  const review = data.reviews[0];
+  const profile = core.normalizeProfile({
+    managerName: "Νίκος Παπαδόπουλος",
+    roleTitle: "Γενικός Διευθυντής",
+    groupName: "Cyclades Collection",
+    replyTone: "formal",
+  });
+  assert.equal(core.profileInitials(profile), "ΝΠ");
+
+  const draftEn = core.draftReplyText(review, { lang: "en", tone: "formal", profile });
+  assert.match(draftEn, /Dear /);
+  assert.match(draftEn, /Νίκος Παπαδόπουλος/);
+
+  const draftEl = core.draftReplyText(review, { lang: "el", tone: "warm", profile });
+  assert.match(draftEl, /ευχαριστούμε/i);
+  assert.match(draftEl, /Νίκος Παπαδόπουλος/);
+});
+
+test("dismissing low-rating alert reveals urgent unassigned alert, toggles filter categories, and caps dismissed list", () => {
+  const data = core.seedState();
+  // Review 26 is 2 stars with an urgent unassigned AC complaint
+  const initial = core.computeAlerts(data, "all", data.alertRules);
+  assert.ok(initial.some((a) => a.id === "low_rating:26"));
+  assert.ok(!initial.some((a) => a.id === "urgent:26"));
+
+  core.dismissAlert(data, "low_rating:26");
+  const afterDismiss = core.computeAlerts(data, "all", data.alertRules);
+  assert.ok(afterDismiss.some((a) => a.id === "urgent:26"));
+
+  const noOverdue = core.computeAlerts(data, "all", { ...data.alertRules, enableOverdue: false });
+  assert.ok(!noOverdue.some((a) => a.kind === "overdue_task"));
+
+  for (let i = 0; i < 225; i++) core.dismissAlert(data, `synthetic:${i}`);
+  assert.ok(data.dismissedAlerts.length <= 200);
+  assert.equal(core.validStoredState(clone(data)), true);
+});
+
+test("xlsx generator sanitizes lone UTF-16 surrogates, guards formula prefixes, and merges banners", () => {
+  assert.equal(core.escapeXml("Emoji 🏨 & lone \ud83d end\uffff"), "Emoji 🏨 &amp; lone \ufffd end");
+  const data = core.seedState();
+  data.reviews[0].guest = "=CMD|' /C calc'!A0";
+  data.reviews[0].text = "+Dangerous formula text with lone \ud83d surrogate";
+  const report = core.buildReportData(data, { property: "p1", days: "all" });
+  const bytes = core.buildXlsxBytes(report);
+  const xmlText = Buffer.from(bytes).toString("utf8");
+  assert.ok(xmlText.includes("<mergeCells"));
+  assert.ok(xmlText.includes("&apos;=CMD|"));
+  assert.ok(!xmlText.includes("\uffff"));
+});
+

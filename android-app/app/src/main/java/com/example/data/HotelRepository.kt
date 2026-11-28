@@ -20,6 +20,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -106,7 +107,14 @@ class HotelRepository(
             val cleanName = hotelName.trim().take(100).ifBlank { "Hotel Pulse Suites" }
             val cleanLocation = hotelLocation.trim().take(100)
             val docRef = db.collection("users").document(uid)
-            val existingSnap = docRef.get().await()
+            val existingSnap = runCatching { docRef.get(Source.SERVER).await() }
+                .getOrElse { docRef.get().await() }
+
+            val updatePayload = mapOf(
+                "hotelName" to cleanName,
+                "hotelLocation" to cleanLocation,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
 
             if (!existingSnap.exists()) {
                 val createPayload = mapOf(
@@ -116,13 +124,18 @@ class HotelRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.set(createPayload).await()
+                try {
+                    docRef.set(createPayload).await()
+                } catch (fe: FirebaseFirestoreException) {
+                    if (fe.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ||
+                        fe.code == FirebaseFirestoreException.Code.ALREADY_EXISTS
+                    ) {
+                        docRef.update(updatePayload).await()
+                    } else {
+                        throw fe
+                    }
+                }
             } else {
-                val updatePayload = mapOf(
-                    "hotelName" to cleanName,
-                    "hotelLocation" to cleanLocation,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
                 docRef.update(updatePayload).await()
             }
             Result.success(Unit)
@@ -242,15 +255,17 @@ class HotelRepository(
             .filter { it.isNotEmpty() }
             .take(8)
 
+        val safeRating = if (review.rating.isFinite()) review.rating.coerceIn(1.0, 10.0) else 5.0
+
         // Never include "id" in Map payloads because @DocumentId is used on HotelReview
         return mapOf(
             "userId" to uid,
             "guestName" to review.guestName.trim().take(100).ifBlank { "Επισκέπτης" },
             "source" to validSource,
             "language" to validLanguage,
-            "rating" to review.rating.coerceIn(1.0, 10.0),
+            "rating" to safeRating,
             "stayDateMillis" to review.stayDateMillis.coerceAtLeast(1L),
-            "reviewText" to review.reviewText.trim().take(4000).ifBlank { "—" },
+            "reviewText" to review.reviewText.trim().take(4000).ifBlank { "— —" },
             "sentiment" to validSentiment,
             "sentimentScore" to review.sentimentScore.coerceIn(0L, 100L),
             "priority" to validPriority,
