@@ -11,6 +11,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import androidx.core.content.res.ResourcesCompat
 import com.example.R
 import com.example.domain.HostPulseEngine
@@ -45,6 +46,7 @@ object PdfReportGenerator {
 
     const val PAGE_WIDTH = 595
     const val PAGE_HEIGHT = 842
+    const val MAX_PREVIEW_PAGES = 15
     private const val MARGIN = 32f
 
     private val colorAegean = Color.parseColor("#0F4C5C")
@@ -145,7 +147,7 @@ object PdfReportGenerator {
         val safeScale = scale.coerceIn(1.0f, 2.5f)
         val widthPx = (PAGE_WIDTH * safeScale).toInt()
         val heightPx = (PAGE_HEIGHT * safeScale).toInt()
-        return pageDrawers.map { drawPage ->
+        return pageDrawers.take(MAX_PREVIEW_PAGES).map { drawPage ->
             val bmp = Bitmap.createBitmap(
                 widthPx,
                 heightPx,
@@ -609,7 +611,7 @@ object PdfReportGenerator {
 
         y += cardHeight + 16f
 
-        // Optional AI / Executive Summary Box
+        // Optional AI / Executive Summary Box (capped at 6 lines so Page 1 never overflows 842pt)
         val summaryText = metadata.executiveSummary?.trim().orEmpty()
         if (summaryText.isNotEmpty()) {
             val summaryTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -617,7 +619,12 @@ object PdfReportGenerator {
                 textSize = 9.5f
                 color = colorTextPrimary
             }
-            val layout = buildStaticLayout(summaryText, summaryTextPaint, (contentWidth - 28f).toInt())
+            val layout = buildStaticLayout(
+                text = summaryText,
+                paint = summaryTextPaint,
+                width = (contentWidth - 28f).toInt(),
+                maxLines = 6
+            )
             val boxHeight = layout.height + 38f
             val boxRect = RectF(MARGIN, y, MARGIN + contentWidth, y + boxHeight)
             fillPaint.color = colorAegeanLight
@@ -978,13 +985,24 @@ object PdfReportGenerator {
         )
     }
 
-    private fun buildStaticLayout(text: String, paint: TextPaint, width: Int): StaticLayout {
+    private fun buildStaticLayout(
+        text: String,
+        paint: TextPaint,
+        width: Int,
+        maxLines: Int? = null
+    ): StaticLayout {
         val safeWidth = width.coerceAtLeast(60)
-        return StaticLayout.Builder
+        val builder = StaticLayout.Builder
             .obtain(text, 0, text.length, paint, safeWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(1.5f, 1.0f)
             .setIncludePad(false)
-            .build()
+        if (maxLines != null && maxLines > 0) {
+            builder
+                .setMaxLines(maxLines)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setEllipsizedWidth(safeWidth)
+        }
+        return builder.build()
     }
 }

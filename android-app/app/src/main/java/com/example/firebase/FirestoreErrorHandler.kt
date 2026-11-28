@@ -8,6 +8,8 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
+private val USER_PATH_REDACT_REGEX = Regex("^/?users/[^/]+")
+
 enum class OperationType(val value: String) {
     CREATE("create"),
     UPDATE("update"),
@@ -27,20 +29,19 @@ fun handleFirestoreError(
         ?: causes.firstOrNull { it !is CancellationException }
         ?: exception
 
-    val auth = FirebaseAuth.getInstance()
-    val currentUser = auth.currentUser
-
-    val providerInfoList = currentUser?.providerData?.map { provider ->
-        JSONObject().apply {
-            put("providerId", provider.providerId)
-            put("email", provider.email)
-        }
-    } ?: emptyList()
+    val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
+    val currentUser = auth?.currentUser
 
     val authInfoJson = JSONObject().apply {
         put("signedIn", currentUser != null)
         put("emailVerified", currentUser?.isEmailVerified)
         if (BuildConfig.DEBUG) {
+            val providerInfoList = currentUser?.providerData?.map { provider ->
+                JSONObject().apply {
+                    put("providerId", provider.providerId)
+                    put("email", provider.email)
+                }
+            } ?: emptyList()
             put("userId", currentUser?.uid)
             put("email", currentUser?.email)
             put("tenantId", currentUser?.tenantId)
@@ -48,10 +49,16 @@ fun handleFirestoreError(
         }
     }
 
+    val safePath = if (BuildConfig.DEBUG) {
+        path
+    } else {
+        path?.replace(USER_PATH_REDACT_REGEX, "users/<redacted>")
+    }
+
     val errorInfoJson = JSONObject().apply {
         put("error", rootError.message ?: rootError.toString())
         put("operationType", operationType.value)
-        put("path", path)
+        put("path", safePath)
         put("authInfo", authInfoJson)
     }
 

@@ -29,6 +29,7 @@ import com.example.model.PriorityWeights
 import com.example.model.RecommendedAction
 import com.example.model.ReportFilterConfig
 import com.example.model.ReportPeriod
+import com.example.model.ReviewAnalysisResult
 import com.example.model.ReviewLanguage
 import com.example.model.ReviewSource
 import com.example.model.ReviewTriageCategory
@@ -41,6 +42,8 @@ import com.example.model.TriagePriority
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +53,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -115,11 +119,14 @@ class HotelPulseViewModel(
         HotelProfile(
             id = "demo",
             userId = "demo",
-            hotelName = "HostPulse Portfolio (Demo)",
-            hotelLocation = "Ελλάδα · 10 Καταλύματα"
+            hotelName = _ops.value.demoHotelName ?: DEFAULT_DEMO_HOTEL_NAME,
+            hotelLocation = _ops.value.demoHotelLocation ?: DEFAULT_DEMO_HOTEL_LOCATION
         )
     )
     private val _demoReviews = MutableStateFlow(_ops.value.demoReviews.orEmpty())
+
+    private var persistJob: Job? = null
+    private var reportGenerationJob: Job? = null
 
     private val _listFilter = MutableStateFlow(ReviewListFilterState())
     val listFilter: StateFlow<ReviewListFilterState> = _listFilter.asStateFlow()
@@ -247,11 +254,18 @@ class HotelPulseViewModel(
         return fresh
     }
 
-    private fun updateOperationalState(transform: (OperationalSnapshot) -> OperationalSnapshot) {
-        _ops.update { prev ->
-            val next = transform(prev)
-            operationalStore.save(next)
-            next
+    private fun updateOperationalState(
+        debounceMs: Long = 0L,
+        transform: (OperationalSnapshot) -> OperationalSnapshot
+    ) {
+        val next = _ops.updateAndGet(transform)
+        operationalStore.stageSnapshot(next)
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch(Dispatchers.IO) {
+            if (debounceMs > 0L) {
+                delay(debounceMs)
+            }
+            operationalStore.flushStaged(_ops.value)
         }
     }
 
@@ -337,42 +351,7 @@ class HotelPulseViewModel(
         _listFilter,
         _ops
     ) { scoped, filter, ops ->
-        scoped.filter { review ->
-            val analysis = HostPulseEngine.analyzeReviewText(review.reviewText)
-            val propName = HotelProperty.displayName(ops.reviewPropertyMap[review.id])
-
-            val matchesQuery = filter.searchQuery.isBlank() ||
-                HostPulseEngine.accentInsensitiveContains(review.guestName, filter.searchQuery) ||
-                HostPulseEngine.accentInsensitiveContains(review.reviewText, filter.searchQuery) ||
-                HostPulseEngine.accentInsensitiveContains(review.summaryLine, filter.searchQuery) ||
-                HostPulseEngine.accentInsensitiveContains(propName, filter.searchQuery) ||
-                review.keyHighlights.any { HostPulseEngine.accentInsensitiveContains(it, filter.searchQuery) }
-
-            val matchesSentiment = filter.sentimentFilter == null ||
-                review.sentimentEnum == filter.sentimentFilter
-
-            val matchesDepartment = filter.departmentFilter == null ||
-                filter.departmentFilter.name in review.departments
-
-            val matchesSource = filter.sourceFilter == null ||
-                review.sourceEnum == filter.sourceFilter
-
-            val matchesTopic = filter.topicFilter == null ||
-                analysis.aspects.any { it.category.topicAspect == filter.topicFilter } ||
-                analysis.issues.any { it.category.topicAspect == filter.topicFilter }
-
-            val matchesTriage = filter.triageFilter == null ||
-                analysis.triageCategory == filter.triageFilter
-
-            val matchesUnresolved = !filter.onlyUnresolved ||
-                (!review.resolved && analysis.pendingIssues.isNotEmpty())
-
-            val matchesNeedsConfirm = !filter.needsConfirmationOnly ||
-                (analysis.pendingIssues.isNotEmpty() && review.id !in ops.checkedReviewIds)
-
-            matchesQuery && matchesSentiment && matchesDepartment && matchesSource &&
-                matchesTopic && matchesTriage && matchesUnresolved && matchesNeedsConfirm
-        }
+        filterReviewsForList(scoped, filter, ops)
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -645,7 +624,7 @@ class HotelPulseViewModel(
     }
 
     fun updatePriorityWeights(severityWeight: Int, recurrenceWeight: Int) {
-        updateOperationalState { current ->
+        updateOperationalState(debounceMs = 150L) { current ->
             current.copy(
                 weights = PriorityWeights(
                     severityWeight = severityWeight.coerceIn(1, 5),
@@ -657,7 +636,7 @@ class HotelPulseViewModel(
     }
 
     fun updatePlanLimits(maxMinutes: Int, maxBudgetEuros: Int) {
-        updateOperationalState { current ->
+        updateOperationalState(debounceMs = 150L) { current ->
             current.copy(
                 limits = PlanLimits(
                     maxMinutes = maxMinutes.coerceIn(15, 480),
@@ -704,9 +683,20 @@ class HotelPulseViewModel(
     fun updateAlertRules(lowRatingThreshold: Double, overdueHours: Int) {
         updateOperationalState { current ->
             current.copy(
-                alertRules = AlertRulesConfig(
+                alertRules = current.alertRules.copy(
                     lowRatingThreshold = lowRatingThreshold.coerceIn(1.0, 9.0),
                     overdueHours = overdueHours.coerceIn(12, 168)
+                )
+            )
+        }
+    }
+
+    fun updateAlertRulesConfig(newRules: AlertRulesConfig) {
+        updateOperationalState { current ->
+            current.copy(
+                alertRules = newRules.copy(
+                    lowRatingThreshold = newRules.lowRatingThreshold.coerceIn(1.0, 9.0),
+                    overdueHours = newRules.overdueHours.coerceIn(12, 168)
                 )
             )
         }
@@ -792,23 +782,38 @@ class HotelPulseViewModel(
 
     fun saveHotelSettings(hotelName: String, hotelLocation: String) {
         if (isDemoMode || repository == null) {
+            val cleanName = hotelName.trim().take(100).ifBlank { _demoProfile.value.hotelName }
+            val cleanLocation = hotelLocation.trim().take(100)
             _demoProfile.update {
                 it.copy(
-                    hotelName = hotelName.trim().ifBlank { it.hotelName },
-                    hotelLocation = hotelLocation.trim()
+                    hotelName = cleanName,
+                    hotelLocation = cleanLocation
                 )
             }
+            updateOperationalState { current ->
+                current.copy(
+                    demoHotelName = cleanName,
+                    demoHotelLocation = cleanLocation
+                )
+            }
+            _reportBundleState.value = ReportBundleState.Idle
             _snackbarMessage.value = "Τα στοιχεία ενημερώθηκαν (Demo Mode)."
             return
         }
         viewModelScope.launch {
             _isBusyAction.value = true
-            val result = repository.saveHotelProfile(currentUserId, hotelName, hotelLocation)
-            _isBusyAction.value = false
-            result.fold(
-                onSuccess = { _snackbarMessage.value = "Τα στοιχεία του ξενοδοχείου ενημερώθηκαν." },
-                onFailure = { e -> _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία αποθήκευσης." }
-            )
+            try {
+                val result = repository.saveHotelProfile(currentUserId, hotelName, hotelLocation)
+                result.fold(
+                    onSuccess = {
+                        _reportBundleState.value = ReportBundleState.Idle
+                        _snackbarMessage.value = "Τα στοιχεία του ξενοδοχείου ενημερώθηκαν."
+                    },
+                    onFailure = { e -> _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία αποθήκευσης." }
+                )
+            } finally {
+                _isBusyAction.value = false
+            }
         }
     }
 
@@ -819,31 +824,101 @@ class HotelPulseViewModel(
         }
         viewModelScope.launch {
             _isBusyAction.value = true
-            val result = repository.seedMultiPropertySampleReviews(currentUserId)
-            _isBusyAction.value = false
-            result.fold(
-                onSuccess = { docPropMap ->
-                    updateOperationalState { current ->
-                        current.copy(reviewPropertyMap = current.reviewPropertyMap + docPropMap)
+            try {
+                val result = repository.seedMultiPropertySampleReviews(currentUserId)
+                result.fold(
+                    onSuccess = { docPropMap ->
+                        updateOperationalState { current ->
+                            current.copy(reviewPropertyMap = current.reviewPropertyMap + docPropMap)
+                        }
+                        _reportBundleState.value = ReportBundleState.Idle
+                        _snackbarMessage.value = "Προστέθηκαν ${docPropMap.size} κριτικές σε 10 ελληνικά καταλύματα στο Cloud."
+                    },
+                    onFailure = { e ->
+                        _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία φόρτωσης δείγματος."
                     }
-                    _snackbarMessage.value = "Προστέθηκαν ${docPropMap.size} κριτικές σε 10 ελληνικά καταλύματα στο Cloud."
-                },
-                onFailure = { e ->
-                    _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία φόρτωσης δείγματος."
-                }
-            )
+                )
+            } finally {
+                _isBusyAction.value = false
+            }
         }
     }
 
     fun resetDemoData() {
         if (!isDemoMode) return
+        persistJob?.cancel()
         operationalStore.clear()
         val fresh = loadOrBootstrapOperationalState()
         _ops.value = fresh
         _demoReviews.value = fresh.demoReviews.orEmpty()
+        _demoProfile.value = HotelProfile(
+            id = "demo",
+            userId = "demo",
+            hotelName = DEFAULT_DEMO_HOTEL_NAME,
+            hotelLocation = DEFAULT_DEMO_HOTEL_LOCATION
+        )
         _selectedPropertyId.value = HotelProperty.ALL_ID
         _reportBundleState.value = ReportBundleState.Idle
         _snackbarMessage.value = "Τα δεδομένα Demo (10 καταλύματα, 24 κριτικές) επαναφέρθηκαν."
+    }
+
+    private fun buildLocalFallbackReview(
+        userId: String,
+        cleanGuest: String,
+        source: ReviewSource,
+        detectedLang: ReviewLanguage,
+        rating: Double,
+        stayDateMillis: Long,
+        cleanText: String,
+        localAnalysis: ReviewAnalysisResult,
+        explicitId: String = ""
+    ): HotelReview {
+        val depts = localAnalysis.aspects
+            .map { it.category.hotelDepartment.name }
+            .distinct()
+            .ifEmpty { listOf(HotelDepartment.STAFF_SERVICE.name) }
+        val score = when (localAnalysis.overallSentiment) {
+            SentimentType.POSITIVE -> 86L
+            SentimentType.NEUTRAL -> 55L
+            SentimentType.NEGATIVE -> 24L
+        }
+        val prio = when {
+            localAnalysis.pendingIssues.any { it.severity == 3 } -> TriagePriority.HIGH
+            localAnalysis.pendingIssues.isNotEmpty() -> TriagePriority.MEDIUM
+            else -> TriagePriority.LOW
+        }
+        val summary = when (localAnalysis.triageCategory) {
+            ReviewTriageCategory.REAL_PENDING ->
+                "Εκκρεμές πρόβλημα: ${localAnalysis.pendingIssues.firstOrNull()?.category?.labelEl ?: "Γενικό"}"
+            ReviewTriageCategory.REAL_RESOLVED -> "Ήδη λυμένο περιστατικό — χωρίς εκκρεμή ενέργεια"
+            ReviewTriageCategory.HYPOTHETICAL -> "Επιθυμία / υπόθεση — χωρίς εκκρεμή ενέργεια"
+            ReviewTriageCategory.POSITIVE_COMMENT -> "Θετικό σχόλιο επισκέπτη"
+            ReviewTriageCategory.INSUFFICIENT -> "Απαιτείται ανθρώπινος έλεγχος"
+        }
+        val fallbackReply = HostPulseEngine.buildFallbackReply(
+            guestName = cleanGuest,
+            language = detectedLang,
+            reviewText = cleanText,
+            analysis = localAnalysis
+        )
+        return HotelReview(
+            id = explicitId,
+            userId = userId,
+            guestName = cleanGuest,
+            source = source.name,
+            language = detectedLang.name,
+            rating = rating,
+            stayDateMillis = stayDateMillis,
+            reviewText = cleanText,
+            sentiment = localAnalysis.overallSentiment.name,
+            sentimentScore = score,
+            priority = prio.name,
+            departments = depts,
+            keyHighlights = localAnalysis.aspects.map { "${it.category.labelEl}: ${it.sentiment.labelEl}" }.take(4),
+            summaryLine = summary,
+            suggestedReply = fallbackReply,
+            resolved = localAnalysis.pendingIssues.isEmpty() && rating > _ops.value.alertRules.lowRatingThreshold
+        )
     }
 
     fun analyzeAndCreateReview(
@@ -862,136 +937,121 @@ class HotelPulseViewModel(
         }
         val targetPropertyId = if (HotelProperty.byId(propertyId) != null) propertyId else "p1"
         val cleanGuest = guestName.trim().ifBlank { "Επισκέπτης" }
+        val safeRating = if (rating.isFinite()) rating.coerceIn(1.0, 10.0) else 7.5
         val localAnalysis = HostPulseEngine.analyzeReviewText(cleanText)
         val detectedLang = HostPulseEngine.detectLanguage(cleanText)
 
         viewModelScope.launch {
             _isBusyAction.value = true
-
-            // In Demo Mode (no Cloud Auth), run instant deterministic 4-category triage without hitting Firebase
-            if (isDemoMode || repository == null || aiService == null) {
-                val newId = "demo_${UUID.randomUUID().toString().take(8)}"
-                val depts = localAnalysis.aspects
-                    .map { it.category.hotelDepartment.name }
-                    .distinct()
-                    .ifEmpty { listOf(HotelDepartment.STAFF_SERVICE.name) }
-                val score = when (localAnalysis.overallSentiment) {
-                    SentimentType.POSITIVE -> 86L
-                    SentimentType.NEUTRAL -> 55L
-                    SentimentType.NEGATIVE -> 24L
-                }
-                val prio = when {
-                    localAnalysis.pendingIssues.any { it.severity == 3 } -> TriagePriority.HIGH
-                    localAnalysis.pendingIssues.isNotEmpty() -> TriagePriority.MEDIUM
-                    else -> TriagePriority.LOW
-                }
-                val summary = when (localAnalysis.triageCategory) {
-                    ReviewTriageCategory.REAL_PENDING ->
-                        "Εκκρεμές πρόβλημα: ${localAnalysis.pendingIssues.firstOrNull()?.category?.labelEl ?: "Γενικό"}"
-                    ReviewTriageCategory.REAL_RESOLVED -> "Ήδη λυμένο περιστατικό — χωρίς εκκρεμή ενέργεια"
-                    ReviewTriageCategory.HYPOTHETICAL -> "Επιθυμία / υπόθεση — χωρίς εκκρεμή ενέργεια"
-                    ReviewTriageCategory.POSITIVE_COMMENT -> "Θετικό σχόλιο επισκέπτη"
-                    ReviewTriageCategory.INSUFFICIENT -> "Απαιτείται ανθρώπινος έλεγχος"
-                }
-                val draftReview = HotelReview(
-                    id = newId,
-                    userId = "demo",
-                    guestName = cleanGuest,
-                    source = source.name,
-                    language = detectedLang.name,
-                    rating = rating,
-                    stayDateMillis = stayDateMillis,
-                    reviewText = cleanText,
-                    sentiment = localAnalysis.overallSentiment.name,
-                    sentimentScore = score,
-                    priority = prio.name,
-                    departments = depts,
-                    keyHighlights = localAnalysis.aspects.map { "${it.category.labelEl}: ${it.sentiment.labelEl}" }.take(4),
-                    summaryLine = summary,
-                    suggestedReply = "",
-                    resolved = localAnalysis.pendingIssues.isEmpty() && rating > _ops.value.alertRules.lowRatingThreshold
-                )
-                val finalReview = draftReview.copy(
-                    suggestedReply = HostPulseEngine.draftTemplateReply(draftReview, localAnalysis)
-                )
-                val updatedList = listOf(finalReview) + _demoReviews.value
-                _demoReviews.value = updatedList
-                updateOperationalState { current ->
-                    current.copy(
-                        reviewPropertyMap = current.reviewPropertyMap + (newId to targetPropertyId),
-                        demoReviews = updatedList
-                    )
-                }
-                _isBusyAction.value = false
-                _reportBundleState.value = ReportBundleState.Idle
-                val isCriticalAlert = rating <= _ops.value.alertRules.lowRatingThreshold ||
-                    localAnalysis.pendingIssues.any { it.severity == 3 }
-                _snackbarMessage.value = if (isCriticalAlert) {
-                    "Κρίσιμη ειδοποίηση (${String.format(Locale.US, "%.1f", rating)}/10) — προστέθηκε στο Κέντρο Ειδοποιήσεων."
-                } else {
-                    "Η κριτική αναλύθηκε (${localAnalysis.triageCategory.labelEl}) και προστέθηκε."
-                }
-                onComplete()
-                return@launch
-            }
-
-            // Cloud Mode: analyze via Firebase AI Logic (Gemini) + save to Firestore
-            val hotelName = HotelProperty.displayName(targetPropertyId)
-            val aiResult = aiService.analyzeReview(
-                guestName = cleanGuest,
-                rating = rating,
-                reviewText = cleanText,
-                hotelName = hotelName
-            )
-
-            aiResult.fold(
-                onSuccess = { triage ->
-                    val newReview = HotelReview(
-                        userId = currentUserId,
-                        guestName = cleanGuest,
-                        source = source.name,
-                        language = triage.language.name,
-                        rating = rating,
+            try {
+                // In Demo Mode (no Cloud Auth), run instant deterministic 4-category triage without hitting Firebase
+                if (isDemoMode || repository == null || aiService == null) {
+                    val newId = "demo_${UUID.randomUUID().toString().take(8)}"
+                    val finalReview = buildLocalFallbackReview(
+                        userId = "demo",
+                        cleanGuest = cleanGuest,
+                        source = source,
+                        detectedLang = detectedLang,
+                        rating = safeRating,
                         stayDateMillis = stayDateMillis,
-                        reviewText = cleanText,
-                        sentiment = triage.sentiment.name,
-                        sentimentScore = triage.sentimentScore,
-                        priority = triage.priority.name,
-                        departments = triage.departments.map { it.name },
-                        keyHighlights = triage.keyHighlights,
-                        summaryLine = triage.summaryLine,
-                        suggestedReply = triage.suggestedReply,
-                        resolved = localAnalysis.pendingIssues.isEmpty() &&
-                            triage.sentiment == SentimentType.POSITIVE &&
-                            rating > _ops.value.alertRules.lowRatingThreshold
+                        cleanText = cleanText,
+                        localAnalysis = localAnalysis,
+                        explicitId = newId
                     )
-                    val saveRes = repository.addReview(currentUserId, newReview)
-                    _isBusyAction.value = false
-                    saveRes.fold(
-                        onSuccess = { docId ->
-                            updateOperationalState { current ->
-                                current.copy(reviewPropertyMap = current.reviewPropertyMap + (docId to targetPropertyId))
-                            }
-                            _reportBundleState.value = ReportBundleState.Idle
-                            val isCriticalAlert = rating <= _ops.value.alertRules.lowRatingThreshold ||
-                                localAnalysis.pendingIssues.any { it.severity == 3 }
-                            _snackbarMessage.value = if (isCriticalAlert) {
-                                "Κρίσιμη ειδοποίηση (${String.format(Locale.US, "%.1f", rating)}/10) — αποθηκεύτηκε & ενεργοποιήθηκε alert."
-                            } else {
-                                "Η κριτική αναλύθηκε με AI (${localAnalysis.triageCategory.labelEl}) και αποθηκεύτηκε."
-                            }
-                            onComplete()
-                        },
-                        onFailure = { err ->
-                            _snackbarMessage.value = err.localizedMessage ?: "Σφάλμα αποθήκευσης κριτικής."
-                        }
-                    )
-                },
-                onFailure = { err ->
-                    _isBusyAction.value = false
-                    _snackbarMessage.value = err.localizedMessage ?: "Η ανάλυση AI απέτυχε."
+                    val updatedList = listOf(finalReview) + _demoReviews.value
+                    _demoReviews.value = updatedList
+                    updateOperationalState { current ->
+                        current.copy(
+                            reviewPropertyMap = current.reviewPropertyMap + (newId to targetPropertyId),
+                            demoReviews = updatedList
+                        )
+                    }
+                    _reportBundleState.value = ReportBundleState.Idle
+                    val isCriticalAlert = safeRating <= _ops.value.alertRules.lowRatingThreshold ||
+                        localAnalysis.pendingIssues.any { it.severity == 3 }
+                    _snackbarMessage.value = if (isCriticalAlert) {
+                        "Κρίσιμη ειδοποίηση (${String.format(Locale.US, "%.1f", safeRating)}/10) — προστέθηκε στο Κέντρο Ειδοποιήσεων."
+                    } else {
+                        "Η κριτική αναλύθηκε (${localAnalysis.triageCategory.labelEl}) και προστέθηκε."
+                    }
+                    onComplete()
+                    return@launch
                 }
-            )
+
+                // Cloud Mode: analyze via Firebase AI Logic (Gemini) + save to Firestore,
+                // gracefully falling back to deterministic local HostPulseEngine triage if AI is unavailable!
+                val hotelName = HotelProperty.displayName(targetPropertyId)
+                val aiResult = aiService.analyzeReview(
+                    guestName = cleanGuest,
+                    rating = safeRating,
+                    reviewText = cleanText,
+                    hotelName = hotelName
+                )
+
+                var usedLocalFallback = false
+                val reviewToSave = aiResult.fold(
+                    onSuccess = { triage ->
+                        HotelReview(
+                            userId = currentUserId,
+                            guestName = cleanGuest,
+                            source = source.name,
+                            language = triage.language.name,
+                            rating = safeRating,
+                            stayDateMillis = stayDateMillis,
+                            reviewText = cleanText,
+                            sentiment = triage.sentiment.name,
+                            sentimentScore = triage.sentimentScore,
+                            priority = triage.priority.name,
+                            departments = triage.departments.map { it.name },
+                            keyHighlights = triage.keyHighlights,
+                            summaryLine = triage.summaryLine,
+                            suggestedReply = triage.suggestedReply,
+                            resolved = localAnalysis.pendingIssues.isEmpty() &&
+                                triage.sentiment == SentimentType.POSITIVE &&
+                                safeRating > _ops.value.alertRules.lowRatingThreshold
+                        )
+                    },
+                    onFailure = {
+                        usedLocalFallback = true
+                        buildLocalFallbackReview(
+                            userId = currentUserId,
+                            cleanGuest = cleanGuest,
+                            source = source,
+                            detectedLang = detectedLang,
+                            rating = safeRating,
+                            stayDateMillis = stayDateMillis,
+                            cleanText = cleanText,
+                            localAnalysis = localAnalysis
+                        )
+                    }
+                )
+
+                val saveRes = repository.addReview(currentUserId, reviewToSave)
+                saveRes.fold(
+                    onSuccess = { docId ->
+                        updateOperationalState { current ->
+                            current.copy(reviewPropertyMap = current.reviewPropertyMap + (docId to targetPropertyId))
+                        }
+                        _reportBundleState.value = ReportBundleState.Idle
+                        val isCriticalAlert = safeRating <= _ops.value.alertRules.lowRatingThreshold ||
+                            localAnalysis.pendingIssues.any { it.severity == 3 }
+                        _snackbarMessage.value = when {
+                            usedLocalFallback ->
+                                "Το AI δεν ήταν διαθέσιμο — εφαρμόστηκε τοπική διαλογή (${localAnalysis.triageCategory.labelEl}) και αποθηκεύτηκε."
+                            isCriticalAlert ->
+                                "Κρίσιμη ειδοποίηση (${String.format(Locale.US, "%.1f", safeRating)}/10) — αποθηκεύτηκε & ενεργοποιήθηκε alert."
+                            else ->
+                                "Η κριτική αναλύθηκε με AI (${localAnalysis.triageCategory.labelEl}) και αποθηκεύτηκε."
+                        }
+                        onComplete()
+                    },
+                    onFailure = { err ->
+                        _snackbarMessage.value = err.localizedMessage ?: "Σφάλμα αποθήκευσης κριτικής."
+                    }
+                )
+            } finally {
+                _isBusyAction.value = false
+            }
         }
     }
 
@@ -1047,43 +1107,66 @@ class HotelPulseViewModel(
             } else {
                 baseReply
             }
-            toggleResolvedAndSaveReply(review, review.resolved, styled)
+            toggleResolvedAndSaveReply(review, review.resolved, styled, silent = true)
             _snackbarMessage.value = "Δημιουργήθηκε νέα προτεινόμενη απάντηση."
             return
         }
         viewModelScope.launch {
             _isBusyAction.value = true
-            val propName = HotelProperty.displayName(_ops.value.reviewPropertyMap[review.id])
-            val result = aiService.regenerateGuestReply(review, propName, formalTone)
-            result.fold(
-                onSuccess = { freshReply ->
-                    repository.updateReviewResolutionAndReply(
-                        userId = currentUserId,
-                        reviewId = review.id,
-                        resolved = review.resolved,
-                        suggestedReply = freshReply
-                    )
-                    _isBusyAction.value = false
-                    _snackbarMessage.value = "Δημιουργήθηκε νέα προτεινόμενη απάντηση AI."
-                },
-                onFailure = { e ->
-                    _isBusyAction.value = false
-                    _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία αναγέννησης απάντησης."
-                }
-            )
+            try {
+                val propName = HotelProperty.displayName(_ops.value.reviewPropertyMap[review.id])
+                val result = aiService.regenerateGuestReply(review, propName, formalTone)
+                result.fold(
+                    onSuccess = { freshReply ->
+                        val updateRes = repository.updateReviewResolutionAndReply(
+                            userId = currentUserId,
+                            reviewId = review.id,
+                            resolved = review.resolved,
+                            suggestedReply = freshReply
+                        )
+                        updateRes.fold(
+                            onSuccess = {
+                                _snackbarMessage.value = "Δημιουργήθηκε νέα προτεινόμενη απάντηση AI."
+                            },
+                            onFailure = { err ->
+                                _snackbarMessage.value = err.localizedMessage ?: "Αποτυχία αποθήκευσης της απάντησης."
+                            }
+                        )
+                    },
+                    onFailure = { e ->
+                        _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία αναγέννησης απάντησης."
+                    }
+                )
+            } finally {
+                _isBusyAction.value = false
+            }
         }
     }
 
     fun deleteReview(reviewId: String) {
+        fun cleanSnapshotForDeletedReview(
+            current: OperationalSnapshot,
+            updatedDemoReviews: List<HotelReview>? = current.demoReviews
+        ): OperationalSnapshot {
+            val removedTaskIds = current.assignedTasks
+                .filter { it.reviewId == reviewId }
+                .map { "overdue:${it.id}" }
+                .toSet()
+            val alertIdsToRemove = removedTaskIds + setOf("low_rating:$reviewId", "urgent:$reviewId")
+            return current.copy(
+                demoReviews = updatedDemoReviews,
+                reviewPropertyMap = current.reviewPropertyMap - reviewId,
+                checkedReviewIds = current.checkedReviewIds - reviewId,
+                assignedTasks = current.assignedTasks.filterNot { it.reviewId == reviewId },
+                dismissedAlertIds = current.dismissedAlertIds - alertIdsToRemove
+            )
+        }
+
         if (isDemoMode || repository == null) {
             val updatedList = _demoReviews.value.filterNot { it.id == reviewId }
             _demoReviews.value = updatedList
             updateOperationalState { current ->
-                current.copy(
-                    demoReviews = updatedList,
-                    checkedReviewIds = current.checkedReviewIds - reviewId,
-                    assignedTasks = current.assignedTasks.filterNot { it.reviewId == reviewId }
-                )
+                cleanSnapshotForDeletedReview(current, updatedDemoReviews = updatedList)
             }
             _reportBundleState.value = ReportBundleState.Idle
             _snackbarMessage.value = "Η κριτική διαγράφηκε."
@@ -1093,11 +1176,9 @@ class HotelPulseViewModel(
             val result = repository.deleteReview(currentUserId, reviewId)
             result.onSuccess {
                 updateOperationalState { current ->
-                    current.copy(
-                        checkedReviewIds = current.checkedReviewIds - reviewId,
-                        assignedTasks = current.assignedTasks.filterNot { it.reviewId == reviewId }
-                    )
+                    cleanSnapshotForDeletedReview(current)
                 }
+                _reportBundleState.value = ReportBundleState.Idle
                 _snackbarMessage.value = "Η κριτική διαγράφηκε."
             }.onFailure { e ->
                 _snackbarMessage.value = e.localizedMessage ?: "Αποτυχία διαγραφής."
@@ -1114,6 +1195,7 @@ class HotelPulseViewModel(
         val config = _reportConfig.value
         val ops = _ops.value
         val selectedPropId = _selectedPropertyId.value
+        val patternWindow = _patternWindowDays.value
         val nowMillis = System.currentTimeMillis()
 
         val propScoped = if (selectedPropId == HotelProperty.ALL_ID) {
@@ -1130,78 +1212,109 @@ class HotelPulseViewModel(
             return
         }
 
-        viewModelScope.launch {
+        reportGenerationJob?.cancel()
+        reportGenerationJob = viewModelScope.launch {
             _reportBundleState.value = ReportBundleState.Generating
             try {
-                val snapshot = HotelAnalyticsSnapshot.fromReviews(matchingReviews)
-                val periodDesc = buildPeriodDescription(config, nowMillis)
-                val selectedProp = HotelProperty.byId(selectedPropId)
-                val reportHotelName = selectedProp?.name ?: currentSuccess.profile.hotelName
-                val reportLocation = selectedProp?.location ?: currentSuccess.profile.hotelLocation
+                data class ComputedReportInputs(
+                    val snapshot: HotelAnalyticsSnapshot,
+                    val periodDesc: String,
+                    val reportHotelName: String,
+                    val reportLocation: String,
+                    val reportPatterns: List<TopicPatternSignal>,
+                    val reportRecommendations: List<RecommendedAction>,
+                    val scopedTasks: List<AssignedActionTask>,
+                    val localSummary: String
+                )
 
-                val matchingIds = matchingReviews.map { it.id }.toSet()
+                val computed = withContext(Dispatchers.Default) {
+                    val snapshot = HotelAnalyticsSnapshot.fromReviews(matchingReviews)
+                    val periodDesc = buildPeriodDescription(config, nowMillis)
+                    val selectedProp = HotelProperty.byId(selectedPropId)
+                    val reportHotelName = selectedProp?.name ?: currentSuccess.profile.hotelName
+                    val reportLocation = selectedProp?.location ?: currentSuccess.profile.hotelLocation
+                    val matchingIds = matchingReviews.map { it.id }.toSet()
 
-                // Pass full property-scoped reviews so previous-window rateChangePoints & 30d recurrence remain accurate
-                val reportPatterns = if (config.includePatternsAndActions) {
-                    val patWindow = when (config.period) {
-                        ReportPeriod.LAST_7_DAYS -> 7
-                        ReportPeriod.LAST_14_DAYS -> 14
-                        ReportPeriod.LAST_30_DAYS -> 30
-                        ReportPeriod.LAST_60_DAYS -> 60
-                        else -> _patternWindowDays.value
+                    // Pass full property-scoped reviews so previous-window rateChangePoints & 30d recurrence remain accurate
+                    val reportPatterns = if (config.includePatternsAndActions) {
+                        val patWindow = when (config.period) {
+                            ReportPeriod.LAST_7_DAYS -> 7
+                            ReportPeriod.LAST_14_DAYS -> 14
+                            ReportPeriod.LAST_30_DAYS -> 30
+                            ReportPeriod.LAST_60_DAYS -> 60
+                            else -> patternWindow
+                        }
+                        HostPulseEngine.buildTopicPatterns(
+                            reviews = propScoped,
+                            reviewPropertyMap = ops.reviewPropertyMap,
+                            selectedPropertyId = selectedPropId,
+                            windowDays = patWindow,
+                            sourceFilter = null,
+                            nowMillis = nowMillis
+                        ).filter { signal -> signal.reviewIds.any { it in matchingIds } }
+                    } else {
+                        emptyList()
                     }
-                    HostPulseEngine.buildTopicPatterns(
-                        reviews = propScoped,
-                        reviewPropertyMap = ops.reviewPropertyMap,
-                        selectedPropertyId = selectedPropId,
-                        windowDays = patWindow,
-                        sourceFilter = null,
-                        nowMillis = nowMillis
-                    ).filter { signal -> signal.reviewIds.any { it in matchingIds } }
-                } else {
-                    emptyList()
-                }
 
-                val reportRecommendations = if (config.includePatternsAndActions) {
-                    HostPulseEngine.buildRecommendations(
-                        reviews = propScoped,
-                        reviewPropertyMap = ops.reviewPropertyMap,
-                        selectedPropertyId = selectedPropId,
-                        assignedTasks = ops.assignedTasks,
-                        checkedReviewIds = ops.checkedReviewIds,
-                        weights = ops.weights,
-                        limits = ops.limits,
-                        nowMillis = nowMillis
-                    ).filter { it.reviewId in matchingIds }
-                } else {
-                    emptyList()
-                }
+                    val reportRecommendations = if (config.includePatternsAndActions) {
+                        HostPulseEngine.buildRecommendations(
+                            reviews = propScoped,
+                            reviewPropertyMap = ops.reviewPropertyMap,
+                            selectedPropertyId = selectedPropId,
+                            assignedTasks = ops.assignedTasks,
+                            checkedReviewIds = ops.checkedReviewIds,
+                            weights = ops.weights,
+                            limits = ops.limits,
+                            nowMillis = nowMillis
+                        ).filter { it.reviewId in matchingIds }
+                    } else {
+                        emptyList()
+                    }
 
-                val scopedTasks = ops.assignedTasks.filter {
-                    selectedPropId == HotelProperty.ALL_ID || it.propertyId == selectedPropId
+                    val scopedTasks = ops.assignedTasks.filter {
+                        selectedPropId == HotelProperty.ALL_ID || it.propertyId == selectedPropId
+                    }
+
+                    val localSummary = buildLocalExecutiveSummary(
+                        reportHotelName,
+                        snapshot,
+                        reportPatterns,
+                        reportRecommendations
+                    )
+
+                    ComputedReportInputs(
+                        snapshot = snapshot,
+                        periodDesc = periodDesc,
+                        reportHotelName = reportHotelName,
+                        reportLocation = reportLocation,
+                        reportPatterns = reportPatterns,
+                        reportRecommendations = reportRecommendations,
+                        scopedTasks = scopedTasks,
+                        localSummary = localSummary
+                    )
                 }
 
                 val executiveSummary: String? = if (config.includeAiExecutiveSummary) {
                     if (!isDemoMode && aiService != null) {
                         aiService.generateExecutiveSummaryForReport(
-                            hotelName = reportHotelName,
-                            periodLabel = periodDesc,
-                            snapshot = snapshot,
+                            hotelName = computed.reportHotelName,
+                            periodLabel = computed.periodDesc,
+                            snapshot = computed.snapshot,
                             reviews = matchingReviews
                         ).getOrElse {
-                            buildLocalExecutiveSummary(reportHotelName, snapshot, reportPatterns, reportRecommendations)
+                            computed.localSummary
                         }
                     } else {
-                        buildLocalExecutiveSummary(reportHotelName, snapshot, reportPatterns, reportRecommendations)
+                        computed.localSummary
                     }
                 } else {
                     null
                 }
 
                 val metadata = ReportMetadata(
-                    hotelName = reportHotelName,
-                    hotelLocation = reportLocation,
-                    periodLabel = periodDesc,
+                    hotelName = computed.reportHotelName,
+                    hotelLocation = computed.reportLocation,
+                    periodLabel = computed.periodDesc,
                     generatedAtMillis = nowMillis,
                     executiveSummary = executiveSummary
                 )
@@ -1213,7 +1326,7 @@ class HotelPulseViewModel(
                         ?.sortedByDescending { it.lastModified() }
                         ?.drop(6)
                         ?.forEach { it.delete() }
-                    val dateStamp = SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(nowMillis))
+                    val dateStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMillis))
                     val pdfFile = File(reportsDir, "HotelPulse_Report_$dateStamp.pdf")
                     val xlsxFile = File(reportsDir, "HotelPulse_Report_$dateStamp.xlsx")
 
@@ -1221,25 +1334,25 @@ class HotelPulseViewModel(
                         context = appContext,
                         outputFile = pdfFile,
                         metadata = metadata,
-                        snapshot = snapshot,
+                        snapshot = computed.snapshot,
                         reviews = matchingReviews,
-                        patterns = reportPatterns,
-                        recommendations = reportRecommendations,
+                        patterns = computed.reportPatterns,
+                        recommendations = computed.reportRecommendations,
                         reviewPropertyMap = ops.reviewPropertyMap,
-                        assignedTasks = scopedTasks,
+                        assignedTasks = computed.scopedTasks,
                         previewScale = 1.5f
                     )
 
                     val excelPreview = ExcelReportGenerator.generateExcelWorkbook(
                         outputFile = xlsxFile,
                         metadata = metadata,
-                        snapshot = snapshot,
+                        snapshot = computed.snapshot,
                         reviews = matchingReviews,
-                        patterns = reportPatterns,
-                        recommendations = reportRecommendations,
+                        patterns = computed.reportPatterns,
+                        recommendations = computed.reportRecommendations,
                         reviewPropertyMap = ops.reviewPropertyMap,
                         checkedReviewIds = ops.checkedReviewIds,
-                        assignedTasks = scopedTasks
+                        assignedTasks = computed.scopedTasks
                     )
 
                     ReportBundleState.Ready(
@@ -1247,12 +1360,12 @@ class HotelPulseViewModel(
                         excelFile = xlsxFile,
                         pdfPageBitmaps = generatedPdf.previewBitmaps,
                         excelSheets = excelPreview.sheets,
-                        snapshot = snapshot,
+                        snapshot = computed.snapshot,
                         filteredReviewsCount = matchingReviews.size,
-                        periodDescription = periodDesc,
+                        periodDescription = computed.periodDesc,
                         executiveSummary = executiveSummary,
-                        patternsCount = reportPatterns.size,
-                        recommendationsCount = reportRecommendations.size
+                        patternsCount = computed.reportPatterns.size,
+                        recommendationsCount = computed.reportRecommendations.size
                     )
                 }
                 _reportBundleState.value = bundle
@@ -1287,6 +1400,62 @@ class HotelPulseViewModel(
 
     companion object {
         private const val DAY_MS = 24L * 60L * 60L * 1000L
+        const val DEFAULT_DEMO_HOTEL_NAME = "HostPulse Portfolio (Demo)"
+        const val DEFAULT_DEMO_HOTEL_LOCATION = "Ελλάδα · 10 Καταλύματα"
+
+        fun filterReviewsForList(
+            scoped: List<HotelReview>,
+            filter: ReviewListFilterState,
+            ops: OperationalSnapshot
+        ): List<HotelReview> {
+            return scoped.filter { review ->
+                val analysis = HostPulseEngine.analyzeReviewText(review.reviewText)
+                val propKeywords = HotelProperty.searchKeywords(ops.reviewPropertyMap[review.id])
+
+                val matchesQuery = filter.searchQuery.isBlank() ||
+                    HostPulseEngine.accentInsensitiveContains(review.guestName, filter.searchQuery) ||
+                    HostPulseEngine.accentInsensitiveContains(review.reviewText, filter.searchQuery) ||
+                    HostPulseEngine.accentInsensitiveContains(review.summaryLine, filter.searchQuery) ||
+                    HostPulseEngine.accentInsensitiveContains(propKeywords, filter.searchQuery) ||
+                    HostPulseEngine.accentInsensitiveContains(review.sourceEnum.labelEl, filter.searchQuery) ||
+                    review.departmentEnums.any { dept ->
+                        HostPulseEngine.accentInsensitiveContains(dept.labelEl, filter.searchQuery) ||
+                            HostPulseEngine.accentInsensitiveContains(dept.shortLabelEl, filter.searchQuery)
+                    } ||
+                    analysis.aspects.any { asp ->
+                        HostPulseEngine.accentInsensitiveContains(asp.category.labelEl, filter.searchQuery) ||
+                            HostPulseEngine.accentInsensitiveContains(asp.category.departmentNameEl, filter.searchQuery)
+                    } ||
+                    review.keyHighlights.any {
+                        HostPulseEngine.accentInsensitiveContains(it, filter.searchQuery)
+                    }
+
+                val matchesSentiment = filter.sentimentFilter == null ||
+                    review.sentimentEnum == filter.sentimentFilter
+
+                val matchesDepartment = filter.departmentFilter == null ||
+                    filter.departmentFilter.name in review.departments
+
+                val matchesSource = filter.sourceFilter == null ||
+                    review.sourceEnum == filter.sourceFilter
+
+                val matchesTopic = filter.topicFilter == null ||
+                    analysis.aspects.any { it.category.topicAspect == filter.topicFilter } ||
+                    analysis.issues.any { it.category.topicAspect == filter.topicFilter }
+
+                val matchesTriage = filter.triageFilter == null ||
+                    analysis.triageCategory == filter.triageFilter
+
+                val matchesUnresolved = !filter.onlyUnresolved ||
+                    (!review.resolved && analysis.pendingIssues.isNotEmpty())
+
+                val matchesNeedsConfirm = !filter.needsConfirmationOnly ||
+                    (analysis.pendingIssues.isNotEmpty() && review.id !in ops.checkedReviewIds)
+
+                matchesQuery && matchesSentiment && matchesDepartment && matchesSource &&
+                    matchesTopic && matchesTriage && matchesUnresolved && matchesNeedsConfirm
+            }
+        }
 
         fun filterReviewsForReport(
             reviews: List<HotelReview>,

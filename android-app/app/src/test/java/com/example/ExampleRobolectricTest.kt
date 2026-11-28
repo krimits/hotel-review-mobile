@@ -2,17 +2,20 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.OperationalSnapshot
 import com.example.data.OperationalStateStore
 import com.example.domain.HostPulseEngine
 import com.example.export.ExcelReportGenerator
 import com.example.export.PdfReportGenerator
 import com.example.export.ReportMetadata
+import com.example.model.ActionCategory
 import com.example.model.ActionTaskStatus
 import com.example.model.AlertRulesConfig
 import com.example.model.CriticalAlertKind
 import com.example.model.HotelAnalyticsSnapshot
 import com.example.model.HotelDepartment
 import com.example.model.HotelProperty
+import com.example.model.HotelReview
 import com.example.model.PlanLimits
 import com.example.model.PriorityWeights
 import com.example.model.ReportFilterConfig
@@ -22,6 +25,11 @@ import com.example.model.ReviewTriageCategory
 import com.example.model.SeedReviewsProvider
 import com.example.model.SentimentType
 import com.example.viewmodel.HotelPulseViewModel
+import com.example.viewmodel.ReviewListFilterState
+import com.example.viewmodel.ReviewsUiState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -31,6 +39,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.ZipFile
+import javax.xml.parsers.DocumentBuilderFactory
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -311,5 +320,222 @@ class ExampleRobolectricTest {
         assertTrue("Expected negative cleanliness reviews within 7 days", filteredNegCleanliness.isNotEmpty())
         assertTrue(filteredNegCleanliness.all { it.sentimentEnum == SentimentType.NEGATIVE })
         assertTrue(filteredNegCleanliness.all { HotelDepartment.CLEANLINESS in it.departmentEnums })
+    }
+
+    @Test
+    fun `location search Mykonos accent insensitive and source department search work in filteredReviewsForList`() {
+        val bundles = SeedReviewsProvider.buildMultiPropertySeedBundles("demo", 1795000000000L)
+        val reviews = bundles.map { it.review }
+        val propMap = bundles.associate { it.review.id to it.propertyId }
+        val ops = OperationalSnapshot(reviewPropertyMap = propMap)
+        val expectedP1Ids = reviews.filter { propMap[it.id] == "p1" }.map { it.id }
+        assertTrue("Seed must contain Mykonos (p1) reviews", expectedP1Ids.isNotEmpty())
+
+        fun search(query: String) = HotelPulseViewModel.filterReviewsForList(
+            scoped = reviews,
+            filter = ReviewListFilterState(searchQuery = query),
+            ops = ops
+        )
+
+        // Accented «Μύκονος» matches every p1 review (Aegean Blue Suites · Μύκονος)
+        val mykonosAccented = search("Μύκονος")
+        assertTrue(mykonosAccented.map { it.id }.containsAll(expectedP1Ids))
+        // Display name stays name-only; location lives in searchKeywords
+        assertEquals("Aegean Blue Suites", HotelProperty.displayName("p1"))
+        assertTrue(HotelProperty.searchKeywords("p1").contains("Μύκονος"))
+
+        // Unaccented lowercase «μυκονος» returns exactly the same results
+        val mykonosUnaccented = search("μυκονος")
+        assertEquals(mykonosAccented.map { it.id }, mykonosUnaccented.map { it.id })
+
+        // Source label search «TripAdvisor»
+        val tripAdvisorMatches = search("TripAdvisor")
+        assertTrue(tripAdvisorMatches.isNotEmpty())
+        assertTrue(
+            tripAdvisorMatches.any { it.sourceEnum == ReviewSource.TRIPADVISOR }
+        )
+
+        // Nonsense query yields nothing
+        assertTrue(search("zzqqxx-δεν-υπάρχει").isEmpty())
+    }
+
+    @Test
+    fun `same category issue upgrades to severity 3 when later clause has urgent mold signal`() {
+        val review6Analysis = HostPulseEngine.analyzeReviewText(
+            "Απαράδεκτη καθαριότητα. Βρώμικες πετσέτες και μούχλα στο μπάνιο. Το προσωπικό δεν απαντούσε στα τηλεφωνήματα."
+        )
+        val cleanIssue = review6Analysis.pendingIssues.first { it.category == ActionCategory.CLEAN }
+        assertEquals(
+            "Later urgent mold clause must upgrade CLEAN pending issue to severity 3",
+            3,
+            cleanIssue.severity
+        )
+        assertTrue(HostPulseEngine.accentInsensitiveContains(cleanIssue.quote, "μούχλα"))
+    }
+
+    @Test
+    fun `dismissing low rating alert allows urgent unassigned alert to surface and category toggles work`() {
+        val nowMillis = 1795000000000L
+        val bundles = SeedReviewsProvider.buildMultiPropertySeedBundles("demo", nowMillis)
+        val reviews = bundles.map { it.review }
+        val propMap = bundles.associate { it.review.id to it.propertyId }
+
+        // Initially demo_3 (rating 4.2, unassigned broken AC) produces LOW_RATING and suppresses duplicate URGENT_UNASSIGNED
+        val initialAlerts = HostPulseEngine.buildOperationalAlerts(
+            reviews = reviews,
+            assignedTasks = emptyList(),
+            reviewPropertyMap = propMap,
+            selectedPropertyId = HotelProperty.ALL_ID,
+            rules = AlertRulesConfig(lowRatingThreshold = 4.5, overdueHours = 48),
+            dismissedAlertIds = emptySet(),
+            nowMillis = nowMillis
+        )
+        assertTrue(initialAlerts.any { it.id == "low_rating:demo_3" })
+        assertFalse(initialAlerts.any { it.id == "urgent:demo_3" })
+
+        // Dismissing low_rating:demo_3 must NOT suppress urgent:demo_3 when AC task is still unassigned!
+        val afterDismissLow = HostPulseEngine.buildOperationalAlerts(
+            reviews = reviews,
+            assignedTasks = emptyList(),
+            reviewPropertyMap = propMap,
+            selectedPropertyId = HotelProperty.ALL_ID,
+            rules = AlertRulesConfig(lowRatingThreshold = 4.5, overdueHours = 48),
+            dismissedAlertIds = setOf("low_rating:demo_3"),
+            nowMillis = nowMillis
+        )
+        assertFalse(afterDismissLow.any { it.id == "low_rating:demo_3" })
+        assertTrue(afterDismissLow.any { it.id == "urgent:demo_3" && it.kind == CriticalAlertKind.URGENT_UNASSIGNED })
+
+        // Disabling LOW_RATING & OVERDUE categories leaves ONLY URGENT_UNASSIGNED alerts
+        val urgentOnlyAlerts = HostPulseEngine.buildOperationalAlerts(
+            reviews = reviews,
+            assignedTasks = emptyList(),
+            reviewPropertyMap = propMap,
+            selectedPropertyId = HotelProperty.ALL_ID,
+            rules = AlertRulesConfig(
+                enableOverdue = false,
+                enableLowRating = false,
+                enableUrgent = true
+            ),
+            dismissedAlertIds = emptySet(),
+            nowMillis = nowMillis
+        )
+        assertTrue(urgentOnlyAlerts.isNotEmpty())
+        assertTrue(urgentOnlyAlerts.all { it.kind == CriticalAlertKind.URGENT_UNASSIGNED })
+
+        // Disabling all 3 categories produces zero alerts
+        val noAlerts = HostPulseEngine.buildOperationalAlerts(
+            reviews = reviews,
+            assignedTasks = emptyList(),
+            reviewPropertyMap = propMap,
+            selectedPropertyId = HotelProperty.ALL_ID,
+            rules = AlertRulesConfig(
+                enableOverdue = false,
+                enableLowRating = false,
+                enableUrgent = false
+            ),
+            dismissedAlertIds = emptySet(),
+            nowMillis = nowMillis
+        )
+        assertTrue(noAlerts.isEmpty())
+    }
+
+    @Test
+    fun `demo saveHotelSettings persists across OperationalStateStore reload and ViewModel restart`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scopeKey = "test_demo_profile_${System.nanoTime()}"
+        val store1 = OperationalStateStore(context, scopeKey)
+        store1.clear()
+
+        val vm1 = HotelPulseViewModel(
+            repository = null,
+            aiService = null,
+            operationalStore = store1,
+            currentUserId = "demo",
+            isDemoMode = true
+        )
+        vm1.saveHotelSettings("Aegean Hospitality Group", "Κυκλάδες · Μύκονος & Σαντορίνη")
+
+        val reloadedSnapshot = store1.load()
+        assertEquals("Aegean Hospitality Group", reloadedSnapshot.demoHotelName)
+        assertEquals("Κυκλάδες · Μύκονος & Σαντορίνη", reloadedSnapshot.demoHotelLocation)
+
+        val store2 = OperationalStateStore(context, scopeKey)
+        val vm2 = HotelPulseViewModel(
+            repository = null,
+            aiService = null,
+            operationalStore = store2,
+            currentUserId = "demo",
+            isDemoMode = true
+        )
+        val restoredState = vm2.uiState.value as ReviewsUiState.Success
+        assertEquals("Aegean Hospitality Group", restoredState.profile.hotelName)
+        assertEquals("Κυκλάδες · Μύκονος & Σαντορίνη", restoredState.profile.hotelLocation)
+    }
+
+    @Test
+    fun `excel export sanitizes broken UTF-16 surrogates and formula injection while analytics percentages sum to 100`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // Verify 21 positive + 19 negative = 40 reviews rounds to 100% (never 101%)
+        val trickyReviews = (1..21).map { i ->
+            HotelReview(id = "p_$i", sentiment = SentimentType.POSITIVE.name, rating = 9.0)
+        } + (1..19).map { i ->
+            HotelReview(id = "n_$i", sentiment = SentimentType.NEGATIVE.name, rating = 3.0)
+        }
+        val trickySnapshot = HotelAnalyticsSnapshot.fromReviews(trickyReviews)
+        assertEquals(
+            100,
+            trickySnapshot.positivePercent + trickySnapshot.neutralPercent + trickySnapshot.negativePercent
+        )
+
+        // Broken lone high surrogate (\uD83D), valid emoji (\uD83D\uDE00), invalid control char (\u0007), and leading =CMD|...
+        val adversarialReview = HotelReview(
+            id = "adv_1",
+            userId = "demo",
+            guestName = "+GuestWithFormula",
+            source = ReviewSource.BOOKING.name,
+            rating = 3.5,
+            stayDateMillis = 1795000000000L,
+            reviewText = "=CMD|' /C calc'!A0 broken surrogate \uD83D valid emoji 😀 bell \u0007 end",
+            sentiment = SentimentType.NEGATIVE.name,
+            summaryLine = "-SummaryFormula",
+            suggestedReply = "@ReplyFormula",
+            resolved = false
+        )
+        val snapshot = HotelAnalyticsSnapshot.fromReviews(listOf(adversarialReview))
+        val outFile = File(context.cacheDir, "adversarial_test_${System.nanoTime()}.xlsx")
+        ExcelReportGenerator.generateExcelWorkbook(
+            outputFile = outFile,
+            metadata = ReportMetadata(
+                hotelName = "Test Hotel",
+                hotelLocation = "=LocFormula",
+                periodLabel = "Όλες οι περίοδοι",
+                executiveSummary = "+ExecFormula"
+            ),
+            snapshot = snapshot,
+            reviews = listOf(adversarialReview),
+            reviewPropertyMap = mapOf("adv_1" to "p1")
+        )
+
+        val dbFactory = DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+        }
+        ZipFile(outFile).use { zip ->
+            val entries = zip.entries().toList().filter { it.name.endsWith(".xml") || it.name.endsWith(".rels") }
+            assertTrue(entries.isNotEmpty())
+            entries.forEach { entry ->
+                zip.getInputStream(entry).use { stream ->
+                    // Strict W3C XML 1.0 parse must succeed with zero exceptions on all sheets
+                    dbFactory.newDocumentBuilder().parse(stream)
+                }
+            }
+            val sheet3Xml = zip.getInputStream(zip.getEntry("xl/worksheets/sheet3.xml")!!)
+                .bufferedReader(Charsets.UTF_8)
+                .readText()
+            assertTrue("Lone surrogate should be replaced with U+FFFD", sheet3Xml.contains("\uFFFD"))
+            assertTrue("Valid supplementary emoji must be preserved", sheet3Xml.contains("😀"))
+            assertTrue("Formula injection must be prefixed with apostrophe", sheet3Xml.contains("&apos;=CMD|"))
+            assertTrue("Guest formula must be prefixed with apostrophe", sheet3Xml.contains("&apos;+GuestWithFormula"))
+        }
     }
 }

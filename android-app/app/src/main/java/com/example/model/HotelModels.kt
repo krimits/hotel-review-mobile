@@ -96,6 +96,11 @@ data class HotelProperty(
         fun byId(id: String?): HotelProperty? = CATALOG.firstOrNull { it.id == id }
 
         fun displayName(id: String?): String = byId(id)?.name ?: CATALOG.first().name
+
+        fun locationName(id: String?): String = byId(id)?.location.orEmpty()
+
+        fun searchKeywords(id: String?): String =
+            byId(id)?.let { "${it.name} ${it.location}" } ?: CATALOG.first().displayLabel
     }
 }
 
@@ -344,7 +349,10 @@ data class TaskDepartmentNote(
 
 data class AlertRulesConfig(
     val lowRatingThreshold: Double = 4.5, // 1.0..10.0 scale
-    val overdueHours: Int = 48            // SLA hours: 24, 48, 72
+    val overdueHours: Int = 48,           // SLA hours: 24, 48, 72
+    val enableOverdue: Boolean = true,
+    val enableLowRating: Boolean = true,
+    val enableUrgent: Boolean = true
 )
 
 enum class CriticalAlertKind(val labelEl: String) {
@@ -531,9 +539,23 @@ data class HotelAnalyticsSnapshot(
             val neu = reviews.count { it.sentimentEnum == SentimentType.NEUTRAL }
             val neg = reviews.count { it.sentimentEnum == SentimentType.NEGATIVE }
 
-            val posPct = ((pos * 100.0) / total).roundToInt()
-            val negPct = ((neg * 100.0) / total).roundToInt()
-            val neuPct = (100 - posPct - negPct).coerceAtLeast(0)
+            val rawPcts = listOf(
+                (pos * 100.0) / total,
+                (neu * 100.0) / total,
+                (neg * 100.0) / total
+            )
+            val pctFloors = rawPcts.map { it.toInt() }.toMutableList()
+            var remainder = 100 - pctFloors.sum()
+            val fractionOrder = rawPcts.indices.sortedByDescending { rawPcts[it] - pctFloors[it] }
+            var rIdx = 0
+            while (remainder > 0) {
+                pctFloors[fractionOrder[rIdx % fractionOrder.size]]++
+                remainder--
+                rIdx++
+            }
+            val posPct = pctFloors[0]
+            val neuPct = pctFloors[1]
+            val negPct = pctFloors[2]
 
             val urgentOpen = reviews.count {
                 !it.resolved && (it.priorityEnum == TriagePriority.HIGH || it.sentimentEnum == SentimentType.NEGATIVE)

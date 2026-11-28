@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.filled.AddComment
 import androidx.compose.material.icons.filled.CloudDownload
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -79,6 +79,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.HostPulseEngine
+import com.example.model.AssignedActionTask
 import com.example.model.CriticalAlertKind
 import com.example.model.DailyActionPlan
 import com.example.model.DepartmentStat
@@ -88,6 +90,7 @@ import com.example.model.HotelProfile
 import com.example.model.HotelProperty
 import com.example.model.HotelReview
 import com.example.model.OperationalAlert
+import com.example.model.ReviewWorkflowStatus
 import com.example.model.SentimentType
 import com.example.model.TopicPatternSignal
 import com.example.model.TriagePriority
@@ -108,6 +111,8 @@ fun DashboardScreen(
     topPatterns: List<TopicPatternSignal>,
     alerts: List<OperationalAlert> = emptyList(),
     reviewPropertyMap: Map<String, String>,
+    checkedReviewIds: Set<String> = emptySet(),
+    assignedTasks: List<AssignedActionTask> = emptyList(),
     isDemoMode: Boolean,
     isBusy: Boolean,
     onOpenAlerts: () -> Unit = {},
@@ -213,9 +218,14 @@ fun DashboardScreen(
                         )
                     }
                     items(urgentReviews, key = { it.id }) { urgent ->
+                        val propId = reviewPropertyMap[urgent.id]
+                        val propLabel = HotelProperty.byId(propId)?.displayLabel
+                            ?: HotelProperty.displayName(propId)
                         UrgentReviewCard(
                             review = urgent,
-                            propertyName = HotelProperty.displayName(reviewPropertyMap[urgent.id]),
+                            propertyName = propLabel,
+                            isConfirmed = urgent.id in checkedReviewIds,
+                            assignedTasks = assignedTasks,
                             onClick = { onSelectReview(urgent) }
                         )
                     }
@@ -335,7 +345,7 @@ private fun DailyPlanPreviewCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PlaylistAddCheck,
+                        imageVector = Icons.AutoMirrored.Filled.PlaylistAddCheck,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary
                     )
@@ -1071,8 +1081,32 @@ private fun DepartmentTriageCard(
 private fun UrgentReviewCard(
     review: HotelReview,
     propertyName: String,
+    isConfirmed: Boolean = false,
+    assignedTasks: List<AssignedActionTask> = emptyList(),
     onClick: () -> Unit
 ) {
+    val analysis = remember(review.id, review.reviewText) {
+        HostPulseEngine.analyzeReviewText(review.reviewText)
+    }
+    val workflow = remember(review.id, review.resolved, assignedTasks, analysis) {
+        HostPulseEngine.reviewWorkflowStatus(review, assignedTasks, analysis)
+    }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val (nextStepLabel, nextStepColor) = when {
+        review.resolved || workflow == ReviewWorkflowStatus.DONE ->
+            "✓ Ολοκληρώθηκε" to SentimentPositive
+        analysis.pendingIssues.isEmpty() ->
+            "Χωρίς εκκρεμότητα" to SentimentNeutral
+        !isConfirmed ->
+            "Βήμα 1: Επιβεβαίωση" to SentimentNeutral
+        workflow == ReviewWorkflowStatus.AWAITING ->
+            "Βήμα 2: Προς ανάθεση" to primaryColor
+        workflow == ReviewWorkflowStatus.ASSIGNED ->
+            "Ανατέθηκε" to primaryColor
+        else ->
+            "Σε εξέλιξη" to primaryColor
+    }
+
     Card(
         onClick = onClick,
         colors = CardDefaults.cardColors(
@@ -1109,8 +1143,8 @@ private fun UrgentReviewCard(
                     shape = CircleShape
                 ) {
                     Text(
-                        text = "${review.rating}/10 • ${review.priorityEnum.labelEl}",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "${String.format(Locale.US, "%.1f", review.rating)}/10",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = SentimentNegative,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
@@ -1123,6 +1157,32 @@ private fun UrgentReviewCard(
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Surface(
+                    color = nextStepColor.copy(alpha = 0.14f),
+                    shape = CircleShape
+                ) {
+                    Text(
+                        text = nextStepLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = nextStepColor,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                review.departmentEnums.firstOrNull()?.let { dept ->
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        shape = CircleShape
+                    ) {
+                        Text(
+                            text = dept.shortLabelEl,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -191,3 +191,72 @@ test("alerts center opens from topbar bell, lists critical alerts, and task note
     /Ενημερώθηκε η Υποδοχή για πρόοδο εργασίας/,
   );
 });
+
+test("home filter links show active filter banner, and search finds Μύκονος reviews via input and quick chips", () => {
+  const page = openPage({ storage: { [WELCOME_KEY]: "seen" } });
+  page.click('#main [data-action="inbox"][data-kind="pending"]');
+  assert.equal(page.view(), "reviews");
+  const banner = page.document.getElementById("active-filter-bar");
+  assert.ok(banner);
+  assert.match(banner.textContent, /Εκκρεμή περιστατικά/);
+
+  page.click('#active-filter-bar [data-action="clear-filters"]');
+  assert.equal(page.document.getElementById("active-filter-bar"), null);
+
+  // Search "μύκονος" directly in #review-search
+  const search = page.document.getElementById("review-search");
+  search.value = "μύκονος";
+  search.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  const resultsText = page.document.getElementById("review-results").textContent;
+  assert.match(resultsText, /Aegean Blue Suites · Μύκονος/);
+  assert.ok(!resultsText.includes("Δεν βρέθηκαν κριτικές"));
+
+  // Quick-search chip toggles query cleanly
+  page.click('[data-action="clear-search"]');
+  page.click('.quick-chip[data-value="Μύκονος"]');
+  assert.equal(search.value, "Μύκονος");
+  assert.match(page.document.getElementById("review-results").textContent, /Aegean Blue Suites · Μύκονος/);
+});
+
+test("review detail renders 3-step resolution guide and generates Greek and English reply drafts", () => {
+  const page = openPage({ storage: { [WELCOME_KEY]: "seen" } });
+  page.click('.nav-btn[data-view="reviews"]');
+  page.click('#review-results [data-action="review"]');
+  assert.ok(page.dialog.open);
+  assert.match(page.dialog.textContent, /Πώς κλείνει το περιστατικό/);
+  assert.match(page.dialog.textContent, /1\. Επιβεβαίωση ανάλυσης/);
+
+  page.click('#detail-dialog [data-action="reply-lang"][data-value="en"]');
+  page.click('#detail-dialog [data-action="draft-reply"]');
+  const enReply = page.document.getElementById("reply-input").value;
+  assert.match(enReply, /thank you|apologize/i);
+
+  page.click('#detail-dialog [data-action="reply-lang"][data-value="el"]');
+  const elReply = page.document.getElementById("reply-input").value;
+  assert.match(elReply, /ευχαριστούμε/i);
+});
+
+test("profile personalization updates avatar initials and live notification toggles update bell badge immediately", () => {
+  const page = openPage({ storage: { [WELCOME_KEY]: "seen", [STATE_KEY]: "{broken-json" } });
+  // Corrupted JSON falls back cleanly without falsely claiming storage is unavailable
+  assert.equal(page.document.getElementById("storage-notice").hidden, true);
+
+  const badge = page.document.getElementById("alerts-badge");
+  const initialCount = Number(badge.textContent);
+  assert.ok(initialCount > 0);
+
+  page.click('.nav-btn[data-view="profile"]');
+  const profileForm = page.document.getElementById("profile-form");
+  assert.ok(profileForm);
+  profileForm.elements.managerName.value = "Νίκος Παπαδόπουλος";
+  profileForm.elements.groupName.value = "Cyclades Stays";
+  profileForm.dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+  assert.match(page.document.getElementById("main").textContent, /Νίκος Παπαδόπουλος/);
+  assert.match(page.document.getElementById("main").textContent, /ΝΠ/);
+
+  const ratingCheckbox = page.document.getElementById("setting-ratingDrop");
+  ratingCheckbox.checked = false;
+  ratingCheckbox.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+  assert.ok(Number(badge.textContent) < initialCount);
+});
+

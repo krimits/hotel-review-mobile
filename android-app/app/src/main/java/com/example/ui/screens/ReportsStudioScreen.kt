@@ -502,7 +502,8 @@ fun ReportsStudioScreen(
                                             context = context,
                                             file = bundleState.pdfFile,
                                             mimeType = ReportShareHelper.MIME_PDF,
-                                            subject = subject
+                                            subject = subject,
+                                            onError = onPostMessage
                                         )
                                     },
                                     modifier = Modifier
@@ -525,7 +526,8 @@ fun ReportsStudioScreen(
                                             context = context,
                                             file = bundleState.excelFile,
                                             mimeType = ReportShareHelper.MIME_XLSX,
-                                            subject = subject
+                                            subject = subject,
+                                            onError = onPostMessage
                                         )
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -552,7 +554,13 @@ fun ReportsStudioScreen(
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 OutlinedButton(
-                                    onClick = { savePdfLauncher.launch(bundleState.pdfFile.name) },
+                                    onClick = {
+                                        if (bundleState.pdfFile.exists()) {
+                                            savePdfLauncher.launch(bundleState.pdfFile.name)
+                                        } else {
+                                            onPostMessage("Το αρχείο PDF δεν βρέθηκε. Δημιουργήστε ξανά την αναφορά.")
+                                        }
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)
@@ -564,7 +572,13 @@ fun ReportsStudioScreen(
                                 }
 
                                 FilledTonalButton(
-                                    onClick = { saveExcelLauncher.launch(bundleState.excelFile.name) },
+                                    onClick = {
+                                        if (bundleState.excelFile.exists()) {
+                                            saveExcelLauncher.launch(bundleState.excelFile.name)
+                                        } else {
+                                            onPostMessage("Το αρχείο Excel δεν βρέθηκε. Δημιουργήστε ξανά την αναφορά.")
+                                        }
+                                    },
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(48.dp)

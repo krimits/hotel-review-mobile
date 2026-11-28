@@ -28,6 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
@@ -37,12 +39,10 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PictureAsPdf
-import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PictureAsPdf
-import androidx.compose.material.icons.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.outlined.RateReview
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -150,8 +150,8 @@ enum class MainDestination(
     ),
     ACTIONS(
         R.string.nav_actions,
-        Icons.Filled.PlaylistAddCheck,
-        Icons.Outlined.PlaylistAddCheck,
+        Icons.AutoMirrored.Filled.PlaylistAddCheck,
+        Icons.AutoMirrored.Outlined.PlaylistAddCheck,
         "nav_actions"
     ),
     PATTERNS(
@@ -172,8 +172,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // STEP 1: Configure Firebase App Check with launch intent before any UI or Firebase calls
-        configureAppCheck(this, intent)
+        // STEP 1: Configure Firebase App Check before any UI or Firebase calls
+        configureAppCheck(this)
 
         enableEdgeToEdge()
         setContent {
@@ -278,6 +278,7 @@ fun HotelPulseRoot() {
                 currentUserId = user.uid,
                 firestore = readyHandles.firestore,
                 isDemoMode = false,
+                onEnterDemoMode = { isDemoMode = true },
                 onExitDemoMode = {}
             )
         }
@@ -289,6 +290,7 @@ private fun HotelPulseWorkspace(
     currentUserId: String,
     firestore: FirebaseFirestore?,
     isDemoMode: Boolean,
+    onEnterDemoMode: () -> Unit = {},
     onExitDemoMode: () -> Unit
 ) {
     val context = LocalContext.current
@@ -455,7 +457,7 @@ private fun HotelPulseWorkspace(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .padding(24.dp),
-                                    verticalArrangement = Arrangement.Center,
+                                    verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
                                     horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
                                     Text(
@@ -463,6 +465,24 @@ private fun HotelPulseWorkspace(
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.error
                                     )
+                                    Button(
+                                        onClick = onEnterDemoMode,
+                                        modifier = Modifier.testTag("error_enter_demo_button")
+                                    ) {
+                                        Text(stringResource(R.string.auth_demo_button))
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (isDemoMode) {
+                                                onExitDemoMode()
+                                            } else {
+                                                signOutUser(credentialManagerLazy.value, scope)
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("error_sign_out_button")
+                                    ) {
+                                        Text(stringResource(R.string.sign_out))
+                                    }
                                 }
                             }
 
@@ -478,6 +498,8 @@ private fun HotelPulseWorkspace(
                                             topPatterns = topicPatterns,
                                             alerts = operationalAlerts,
                                             reviewPropertyMap = opsState.reviewPropertyMap,
+                                            checkedReviewIds = opsState.checkedReviewIds,
+                                            assignedTasks = opsState.assignedTasks,
                                             isDemoMode = isDemoMode,
                                             isBusy = isBusy,
                                             onOpenAlerts = { showAlertsSheet = true },
@@ -635,7 +657,7 @@ private fun HotelPulseWorkspace(
             rules = opsState.alertRules,
             dismissedCount = opsState.dismissedAlertIds.size,
             onDismiss = { showAlertsSheet = false },
-            onUpdateRules = viewModel::updateAlertRules,
+            onUpdateRulesConfig = viewModel::updateAlertRulesConfig,
             onDismissAlert = viewModel::dismissAlert,
             onRestoreDismissed = viewModel::restoreDismissedAlerts,
             onOpenAlertTarget = { alert ->
@@ -812,7 +834,7 @@ private fun AlertsCenterSheet(
     rules: AlertRulesConfig,
     dismissedCount: Int,
     onDismiss: () -> Unit,
-    onUpdateRules: (Double, Int) -> Unit,
+    onUpdateRulesConfig: (AlertRulesConfig) -> Unit,
     onDismissAlert: (String) -> Unit,
     onRestoreDismissed: () -> Unit,
     onOpenAlertTarget: (OperationalAlert) -> Unit
@@ -844,7 +866,7 @@ private fun AlertsCenterSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Threshold configuration card
+            // Live Category Toggles + Threshold configuration card
             Card(
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -857,6 +879,52 @@ private fun AlertsCenterSheet(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
+                        text = "Ενεργές κατηγορίες ειδοποιήσεων (ζωντανή ενημέρωση καμπάνας)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = rules.enableOverdue,
+                            onClick = {
+                                onUpdateRulesConfig(rules.copy(enableOverdue = !rules.enableOverdue))
+                            },
+                            leadingIcon = if (rules.enableOverdue) {
+                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            label = { Text("Εκπρόθεσμες SLA") },
+                            modifier = Modifier.testTag("alert_toggle_overdue")
+                        )
+                        FilterChip(
+                            selected = rules.enableLowRating,
+                            onClick = {
+                                onUpdateRulesConfig(rules.copy(enableLowRating = !rules.enableLowRating))
+                            },
+                            leadingIcon = if (rules.enableLowRating) {
+                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            label = { Text("Χαμηλές βαθμολογίες") },
+                            modifier = Modifier.testTag("alert_toggle_low_rating")
+                        )
+                        FilterChip(
+                            selected = rules.enableUrgent,
+                            onClick = {
+                                onUpdateRulesConfig(rules.copy(enableUrgent = !rules.enableUrgent))
+                            },
+                            leadingIcon = if (rules.enableUrgent) {
+                                { Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            } else null,
+                            label = { Text("Επείγοντα χωρίς ανάθεση") },
+                            modifier = Modifier.testTag("alert_toggle_urgent")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    Text(
                         text = "Όριο χαμηλής βαθμολογίας (/10)",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -865,7 +933,9 @@ private fun AlertsCenterSheet(
                         listOf(3.5, 4.5, 5.5).forEach { threshold ->
                             FilterChip(
                                 selected = kotlin.math.abs(rules.lowRatingThreshold - threshold) < 0.05,
-                                onClick = { onUpdateRules(threshold, rules.overdueHours) },
+                                onClick = {
+                                    onUpdateRulesConfig(rules.copy(lowRatingThreshold = threshold))
+                                },
                                 label = { Text("≤ ${String.format(Locale.US, "%.1f", threshold)}") }
                             )
                         }
@@ -880,7 +950,9 @@ private fun AlertsCenterSheet(
                         listOf(24, 48, 72).forEach { hrs ->
                             FilterChip(
                                 selected = rules.overdueHours == hrs,
-                                onClick = { onUpdateRules(rules.lowRatingThreshold, hrs) },
+                                onClick = {
+                                    onUpdateRulesConfig(rules.copy(overdueHours = hrs))
+                                },
                                 label = { Text("${hrs}ω") }
                             )
                         }
