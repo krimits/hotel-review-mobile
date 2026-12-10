@@ -13,8 +13,8 @@
 Το **HostPulse** συγκεντρώνει κριτικές ξενοδοχείων από πολλές πηγές (Booking.com, Google, Tripadvisor, εσωτερική φόρμα), εντοπίζει επαναλαμβανόμενα παράπονα και τα μετατρέπει σε συγκεκριμένες ενέργειες και αναφορές για την ομάδα — **καμία ανάθεση δεν γίνεται αυτόματα χωρίς έγκριση του υπεύθυνου**.
 
 - **Δοκιμή σε 30″:**
-  - **Web Mockup ([`index.html`](index.html)):** Άνοιξέ το με διπλό κλικ στον browser (ή μέσω [`Dockerfile`](Dockerfile) / Cloud Run). Στο πρώτο άνοιγμα εμφανίζεται **αυτόματα οδηγός 4 βημάτων** (ανοίγει ξανά από το `?` πάνω δεξιά, από το πλευρικό πλαίσιο σε desktop ή από το `Προφίλ`).
-  - **Native Android ([`android-app/`](android-app/README.md)):** Ανοίγει άμεσα σε offline Demo Mode με **τον ίδιο διαδραστικό οδηγό 4 βημάτων** (`WelcomeTutorialSheet`, επανεμφάνιση από το εικονίδιο `?` στην κορυφή).
+  - **Web Mockup Online (GitHub Pages):** https://krimits.github.io/hotel-review-mobile/ (και τοπικά με διπλό κλικ στο [`index.html`](index.html) ή μέσω [`Dockerfile`](Dockerfile)). Στο πρώτο άνοιγμα εμφανίζεται **αυτόματα οδηγός 4 βημάτων** (ανοίγει ξανά από το `?` πάνω δεξιά, από το πλευρικό πλαίσιο σε desktop ή από το `Προφίλ`).
+  - **Native Android APK (1-Click Download):** https://github.com/krimits/hotel-review-mobile/releases/latest/download/hotel-pulse-debug.apk (σελίδα εκδόσεων: https://github.com/krimits/hotel-review-mobile/releases/latest · εγκατάσταση σε Android/Emulator ή online δοκιμή στον browser μέσω [Appetize.io](https://appetize.io)). Ανοίγει άμεσα σε offline Demo Mode με **τον ίδιο διαδραστικό οδηγό 4 βημάτων** (`WelcomeTutorialSheet`, επανεμφάνιση από το εικονίδιο `?` στην κορυφή).
 
 ### Χάρτης οθονών & κουμπιών (Τι κάνει & πού το βρίσκεις)
 

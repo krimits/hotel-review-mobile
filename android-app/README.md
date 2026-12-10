@@ -26,6 +26,12 @@ Native Android υλοποίηση του **HostPulse / Hotel Pulse** (Kotlin, Je
   - Robolectric unit tests για τη διαλογή 4 κατηγοριών (συμπεριλαμβανομένων guards για ελληνικά false positives και αναβάθμισης σοβαρότητας `severity = 3`), αναζήτηση περιοχής/πηγής (`Μύκονος`), κανόνες ειδοποιήσεων, `OperationalStateStore`, greedy daily plan, human confirmation gate, επαναλαμβανόμενα μοτίβα και παραγωγή/ασφάλεια PDF/XLSX.
   - Firestore security rules unit tests (`firestore.test.js` + `firestore.rules`).
 
+## Άμεση λήψη Android APK (1-Click)
+
+- **Απευθείας λήψη τελευταίου APK:** https://github.com/krimits/hotel-review-mobile/releases/latest/download/hotel-pulse-debug.apk
+- **Σελίδα εκδόσεων (GitHub Releases):** https://github.com/krimits/hotel-review-mobile/releases/latest
+- Κατέβασε το `hotel-pulse-debug.apk` για απευθείας εγκατάσταση σε Android συσκευή/Emulator (offline Demo Mode, χωρίς Firebase) ή ανέβασέ το στο [Appetize.io](https://appetize.io) για εκτέλεση μέσα από browser.
+
 ## Προεπισκόπηση στο Google AI Studio
 
 Μπορείς να δεις το Android project απευθείας στο AI Studio:

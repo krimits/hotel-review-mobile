@@ -3,6 +3,7 @@ name: Build Android APK & Run Tests
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -39,6 +40,8 @@ jobs:
   android-apk:
     name: Android Unit Tests & Debug APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -105,3 +108,35 @@ jobs:
           path: android-app/app/build/reports/tests/testDebugUnitTest/
           retention-days: 14
           if-no-files-found: ignore
+
+      - name: Publish 1-click APK GitHub Release
+        if: >-
+          success() &&
+          (github.event_name == 'workflow_dispatch' ||
+           (github.event_name == 'push' &&
+            (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))))
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="HostPulse / Hotel Pulse ${TAG} — Android APK"
+          else
+            TAG="latest"
+            TITLE="HostPulse / Hotel Pulse — Τελευταία έκδοση Android APK (${GITHUB_SHA:0:7})"
+          fi
+          NOTES_FILE="$(mktemp)"
+          printf '%s\n' \
+            "## Άμεση λήψη Android APK (1-Click, Offline Demo Mode)" \
+            "" \
+            "Κατέβασε το \`hotel-pulse-debug.apk\` για εγκατάσταση σε Android συσκευή ή emulator, ή δοκίμασέ το σε browser μέσω [Appetize.io](https://appetize.io)." \
+            "" \
+            "- **Web Mockup Online (GitHub Pages):** https://krimits.github.io/hotel-review-mobile/" \
+            "- **Commit:** \`${GITHUB_SHA}\`" \
+            > "$NOTES_FILE"
+          if gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/hotel-pulse-debug.apk -R "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "$TAG" -R "${GITHUB_REPOSITORY}" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+          else
+            gh release create "$TAG" dist/hotel-pulse-debug.apk -R "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+          fi
