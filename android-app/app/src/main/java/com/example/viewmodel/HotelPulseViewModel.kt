@@ -149,6 +149,14 @@ class HotelPulseViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _hasSeenWelcomeGuide = MutableStateFlow(operationalStore.hasSeenWelcomeGuide())
+    val hasSeenWelcomeGuide: StateFlow<Boolean> = _hasSeenWelcomeGuide.asStateFlow()
+
+    fun markWelcomeGuideSeen() {
+        _hasSeenWelcomeGuide.value = true
+        operationalStore.markWelcomeGuideSeen()
+    }
+
     private fun loadOrBootstrapOperationalState(): OperationalSnapshot {
         val loaded = operationalStore.load()
         if (!isDemoMode) return loaded

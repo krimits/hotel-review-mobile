@@ -48,7 +48,10 @@ async function step(name, run) {
     });
 
     await step("the guide walks through four steps to the recommendations", async () => {
-      for (let i = 0; i < 3; i++) await dialog.getByRole("button", { name: "Επόμενο" }).click();
+      await dialog.getByRole("button", { name: "Επόμενο" }).click();
+      await dialog.locator("text=2 από 4").waitFor();
+      await page.screenshot({ path: path.join(OUT, "welcome-step2.png") });
+      for (let i = 0; i < 2; i++) await dialog.getByRole("button", { name: "Επόμενο" }).click();
       await dialog.locator("text=4 από 4").waitFor();
       await dialog.getByRole("button", { name: "Δες τις προτάσεις" }).click();
       assert.equal(await dialog.evaluate((d) => d.open), false);

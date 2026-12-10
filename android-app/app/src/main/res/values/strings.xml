@@ -94,6 +94,14 @@
     <string name="share_chooser_title">Αποστολή Αναφοράς Ξενοδοχείου στην Ομάδα</string>
     <string name="report_saved_success">Το αρχείο αναφοράς αποθηκεύτηκε επιτυχώς στη συσκευή.</string>
 
+    <!-- Welcome Onboarding Tutorial -->
+    <string name="welcome_guide_open_cd">Οδηγός χρήσης</string>
+    <string name="welcome_guide_skip">Παράλειψη</string>
+    <string name="welcome_guide_back">Πίσω</string>
+    <string name="welcome_guide_next">Επόμενο</string>
+    <string name="welcome_guide_cta_actions">Δες τις Ενέργειες</string>
+    <string name="welcome_guide_cta_home">Έναρξη από «Σήμερα»</string>
+
     <!-- Content descriptions -->
     <string name="cd_hero_banner">Βεράντα ξενοδοχείου με θέα στο Αιγαίο</string>
     <string name="cd_edit_hotel">Επεξεργασία στοιχείων ξενοδοχείου</string>

@@ -77,6 +77,12 @@ class OperationalStateStore(
         prefs.edit().remove(KEY_SNAPSHOT).apply()
     }
 
+    fun hasSeenWelcomeGuide(): Boolean = prefs.getBoolean(KEY_WELCOME_SEEN, false)
+
+    fun markWelcomeGuideSeen() {
+        prefs.edit().putBoolean(KEY_WELCOME_SEEN, true).apply()
+    }
+
     private fun encodeSnapshot(s: OperationalSnapshot): String {
         val root = JSONObject()
 
@@ -333,6 +339,7 @@ class OperationalStateStore(
     companion object {
         private const val STORE_TAG = "OperationalStateStore"
         private const val KEY_SNAPSHOT = "ops_snapshot_v2"
+        private const val KEY_WELCOME_SEEN = "welcome_guide_seen"
         private val stagedSnapshots = ConcurrentHashMap<String, OperationalSnapshot>()
     }
 }

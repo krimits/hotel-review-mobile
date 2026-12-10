@@ -1117,7 +1117,7 @@
         display: flex;
         justify-content: center;
         gap: 6px;
-        margin: 18px 0 4px;
+        margin: 16px 0 4px;
       }
       .welcome-dots span {
         width: 7px;
@@ -1129,6 +1129,70 @@
         width: 20px;
         border-radius: 4px;
         background: var(--brand);
+      }
+      .welcome-map {
+        display: grid;
+        gap: 8px;
+        margin: 14px 0 0;
+        text-align: left;
+      }
+      .welcome-map-item {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 9px 11px;
+        border-radius: 14px;
+        background: var(--bg);
+        border: 1px solid var(--line);
+      }
+      .welcome-map-ico {
+        width: 30px;
+        height: 30px;
+        border-radius: 10px;
+        flex-shrink: 0;
+        display: grid;
+        place-items: center;
+        background: var(--accent);
+        color: var(--brand);
+      }
+      .welcome-map-copy {
+        min-width: 0;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .welcome-map-where {
+        display: block;
+        font-weight: 700;
+        color: var(--ink);
+      }
+      .welcome-map-what {
+        display: block;
+        color: var(--muted);
+        margin-top: 1px;
+      }
+      .desk-map {
+        margin: 18px 0 0;
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        display: grid;
+        gap: 7px;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .desk-map-title {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.7px;
+        color: var(--brand);
+      }
+      .desk-map-row {
+        color: var(--muted);
+      }
+      .desk-map-row strong {
+        color: var(--ink);
       }
       @media (max-width: 850px) {
         .desk-note {
@@ -1804,6 +1868,32 @@
           Ένα mobile εργαλείο για να εντοπίζεις παράπονα από όλες τις πηγές, να
           ελέγχεις επαναλήψεις και να οργανώνεις την επίλυσή τους.
         </p>
+        <div class="desk-map" aria-label="Χάρτης οθονών">
+          <div class="desk-map-title">Πού βρίσκεται τι</div>
+          <div class="desk-map-row">
+            <strong>Σήμερα:</strong> KPIs, ειδοποιήσεις &amp; επείγουσες κριτικές.
+          </div>
+          <div class="desk-map-row">
+            <strong>Κριτικές:</strong> Ενιαίο inbox, αναζήτηση «Μύκονος» &amp; απαντήσεις EL/EN.
+          </div>
+          <div class="desk-map-row">
+            <strong>Ενέργειες:</strong> Προτάσεις, ημερήσιο πλάνο &amp; αναθέσεις ομάδας.
+          </div>
+          <div class="desk-map-row">
+            <strong>Μοτίβα:</strong> Επαναλαμβανόμενα θέματα 30–90 ημερών.
+          </div>
+          <div class="desk-map-row">
+            <strong>Προφίλ &amp; Κορυφή:</strong> Προσωποποίηση, alerts &amp; <em>ΔΟΚΙΜΗ · V2</em>.
+          </div>
+        </div>
+        <button
+          type="button"
+          class="secondary"
+          style="margin-top: 12px"
+          data-action="welcome-open"
+        >
+          Άνοιγμα οδηγού (4 βήματα)
+        </button>
         <p class="tag">Interactive mockup · v0.4 (V2)</p>
         <p style="margin-top: 12px; font-size: 11px">
           Συνθετικά δεδομένα. Τοπικές προσομοιώσεις ανάλυσης και συστάσεων. Δεν
@@ -5955,7 +6045,7 @@
           return (
             legacyProfile() +
             `<div class="card"><h2 class="small-title">Αναφορές PDF & Excel (V2)</h2><p class="body-text">Εξήγαγε στατιστικά, επαναλαμβανόμενα μοτίβα, προτεραιοποιημένες ενέργειες και κριτικές σε εκτυπώσιμο PDF ή αρχείο Excel (.xlsx) 3 φύλλων για διαμοιρασμό με την ομάδα.</p><button class="secondary full" style="margin-top:12px" data-action="report-open">${icon("report", 16)}Δημιουργία αναφοράς PDF / Excel</button></div>` +
-            `<div class="card"><h2 class="small-title">Πρώτη φορά εδώ;</h2><p class="body-text">Ο οδηγός εξηγεί σε τέσσερα βήματα τι κάνει η εφαρμογή και πού βρίσκονται οι συστάσεις.</p><button class="secondary full" style="margin-top:12px" data-action="welcome-open">Άνοιγμα οδηγού χρήσης</button></div>` +
+            `<div class="card"><h2 class="small-title">Πρώτη φορά εδώ;</h2><p class="body-text">Ο οδηγός εξηγεί σε τέσσερα βήματα τι κάνει κάθε οθόνη και πού βρίσκονται η αναζήτηση, οι συστάσεις και οι αναφορές.</p><button class="secondary full" style="margin-top:12px" data-action="welcome-open">Άνοιγμα οδηγού χρήσης</button></div>` +
             `<div class="card"><h2 class="small-title">Από το μοντέλο στην καθημερινή λειτουργία</h2><p class="body-text">Το mobile app σχεδιάζεται πάνω στο έργο hotel-review-nlp: συνολικό συναίσθημα, θέματα με τεκμήρια, συστάσεις και ανθρώπινη απόφαση. Στο τρέχον mock χρησιμοποιούνται τοπικές προσομοιώσεις.</p><p class="scene-note">Η αξιολόγηση του δυαδικού ταξινομητή αφορά αγγλικά δεδομένα Booking.com. Δεν αποδεικνύει ακρίβεια ελληνικών, ανάλυσης ανά θέμα ή επιχειρησιακής διαλογής. Το πραγματικό triage παραμένει πειραματικό.</p></div>`
           );
         }
@@ -5966,37 +6056,99 @@
           {
             icon: "spark",
             title: "Καλώς ήρθες στο HostPulse",
-            text: "Για όσους διαχειρίζονται τη λειτουργία ξενοδοχείων. Το HostPulse μαζεύει τις κριτικές όλων των καταλυμάτων σου σε ένα σημείο και σου δείχνει ποια προβλήματα θέλουν δράση πρώτα.",
-            points: [
-              "Booking.com, Tripadvisor, Google και εσωτερική φόρμα σε ένα inbox.",
-              "Επιλέγεις κατάλυμα από τη λίστα στην κορυφή ή βλέπεις όλα μαζί.",
+            text: "Για όσους διαχειρίζονται τη λειτουργία ξενοδοχείων: βλέπεις σε 10 δευτερόλεπτα τι κάνει κάθε καρτέλα και πού βρίσκεται τι.",
+            map: [
+              {
+                icon: "home",
+                where: "Σήμερα (1η καρτέλα κάτω)",
+                what: "Συνολική εικόνα, βαθμολογία, κρίσιμες ειδοποιήσεις και επείγοντα.",
+              },
+              {
+                icon: "reviews",
+                where: "Κριτικές (2η καρτέλα)",
+                what: "Όλα τα σχόλια μαζί, αναζήτηση (π.χ. «Μύκονος»), φίλτρα & απαντήσεις.",
+              },
+              {
+                icon: "tasks",
+                where: "Ενέργειες (3η καρτέλα)",
+                what: "Προτεινόμενες δουλειές, ημερήσιο πλάνο & αναθέσεις στα τμήματα.",
+              },
+              {
+                icon: "insights",
+                where: "Μοτίβα (4η καρτέλα)",
+                what: "Θέματα που επαναλαμβάνονται σε 30, 60 ή 90 μέρες.",
+              },
+              {
+                icon: "profile",
+                where: "Προφίλ (5η καρτέλα)",
+                what: "Στοιχεία υπευθύνου, υπογραφή απαντήσεων, alerts & εξαγωγές.",
+              },
             ],
           },
           {
             icon: "reviews",
             title: "Τι γράφει ο επισκέπτης",
-            text: "Κάθε κριτική χωρίζεται σε θέματα, όπως καθαριότητα, συντήρηση ή πρωινό, με το ακριβές απόσπασμα που το στηρίζει.",
-            points: [
-              "Ξεχωρίζει το εκκρεμές πρόβλημα από το ήδη λυμένο και από μια απλή επιθυμία.",
-              "Μια θετική κριτική μπορεί να κρύβει παράπονο: δεν χάνεται.",
+            text: "Κάθε κριτική χωρίζεται σε θέματα με το ακριβές απόσπασμα — ξεχωρίζει το εκκρεμές πρόβλημα από το ήδη λυμένο ή μια επιθυμία.",
+            map: [
+              {
+                icon: "bell",
+                where: "Κορυφή · Κατάλυμα & 🔔",
+                what: "Επιλέγεις 1 κατάλυμα ή όλα μαζί· το καμπανάκι δείχνει τις κρίσιμες ειδοποιήσεις SLA.",
+              },
+              {
+                icon: "search",
+                where: "Καρτέλα «Κριτικές»",
+                what: "Ενιαίο inbox (Booking, Google, Tripadvisor) με αναζήτηση περιοχής (π.χ. «Μύκονος») & γρήγορα φίλτρα.",
+              },
+              {
+                icon: "reviews",
+                where: "Μέσα στην κριτική",
+                what: "Οδηγός 3 βημάτων (Επιβεβαίωση → Ανάθεση → Απάντηση EL/EN) με ακριβή αποσπάσματα.",
+              },
             ],
           },
           {
             icon: "tasks",
             title: "Σου προτείνει τι να κάνεις",
-            text: "Στις «Ενέργειες» ένα σύστημα συστάσεων κατατάσσει τις διορθωτικές ενέργειες και φτιάχνει το πλάνο της ημέρας.",
-            points: [
-              "Προτεραιότητα από τη βαρύτητα, την επανάληψη στο ίδιο κατάλυμα και το πόσο πρόσφατο είναι.",
-              "Ορίζεις χρόνο και προϋπολογισμό: το πλάνο χωράει μέσα σε αυτά.",
+            text: "Η εφαρμογή μετατρέπει τα παράπονα σε ιεραρχημένες ενέργειες με χρόνο και κόστος, και εντοπίζει επαναλήψεις.",
+            map: [
+              {
+                icon: "tasks",
+                where: "«Ενέργειες» → Προτάσεις",
+                what: "Κατάταξη βάσει βαρύτητας & επανάληψης + ημερήσιο πλάνο με όρια χρόνου/κόστους.",
+              },
+              {
+                icon: "check",
+                where: "«Ενέργειες» → Αναθέσεις",
+                what: "Παρακολούθηση εργασιών ανά τμήμα (Ανοικτή → Σε εξέλιξη → Ολοκληρώθηκε) & σημειώσεις ομάδας.",
+              },
+              {
+                icon: "insights",
+                where: "Καρτέλα «Μοτίβα»",
+                what: "Επαναλαμβανόμενα θέματα σε 30/60/90 μέρες σε 1 ή πολλά καταλύματα.",
+              },
             ],
           },
           {
             icon: "check",
             title: "Εσύ αποφασίζεις",
-            text: "Τίποτα δεν ανατίθεται αυτόματα. Επιβεβαιώνεις την ανάλυση, εγκρίνεις την ανάθεση στο αρμόδιο τμήμα και την παρακολουθείς ως την ολοκλήρωση.",
-            points: [
-              "Στα «Μοτίβα» βλέπεις θέματα που επαναλαμβάνονται σε πολλά καταλύματα.",
-              "Στη «ΔΟΚΙΜΗ» γράφεις δική σου κριτική και βλέπεις την ανάλυση.",
+            text: "Τίποτα δεν ανατίθεται αυτόματα. Ελέγχεις την ανάλυση, εγκρίνεις την ανάθεση και κρατάς τον έλεγχο.",
+            map: [
+              {
+                icon: "check",
+                where: "Ανθρώπινος έλεγχος",
+                what: "Επιβεβαιώνεις πρώτα την ανάλυση στην κριτική πριν δημιουργηθεί ανάθεση.",
+              },
+              {
+                icon: "report",
+                where: "Αναφορές PDF & Excel",
+                what: "Από «Σήμερα», «Κριτικές», «Μοτίβα» ή «Προφίλ» εξάγεις αναφορά 3 φύλλων για την ομάδα.",
+              },
+              {
+                icon: "lab",
+                where: "«ΔΟΚΙΜΗ · V2» & «Προφίλ»",
+                what: "Δοκιμάζεις δική σου κριτική πάνω δεξιά και εξατομικεύεις όνομα, υπογραφή & ζωντανές ειδοποιήσεις στο Προφίλ.",
+              },
             ],
           },
         ];
@@ -6017,6 +6169,18 @@
         function welcomeHTML(step) {
           const s = WELCOME_STEPS[step],
             last = step === WELCOME_STEPS.length - 1;
+          const mapHtml = (s.map || [])
+            .map(
+              (item) =>
+                '<div class="welcome-map-item" role="listitem"><span class="welcome-map-ico" aria-hidden="true">' +
+                icon(item.icon, 16) +
+                '</span><div class="welcome-map-copy"><span class="welcome-map-where">' +
+                e(item.where) +
+                '</span><span class="welcome-map-what">' +
+                e(item.what) +
+                "</span></div></div>",
+            )
+            .join("");
           return (
             '<div class="sheet"><div class="sheet-head"><div class="eyebrow">Οδηγός · ' +
             (step + 1) +
@@ -6028,9 +6192,9 @@
             e(s.title) +
             '</h2><p class="body-text">' +
             e(s.text) +
-            '</p><ul class="welcome-points">' +
-            s.points.map((p) => "<li>" + e(p) + "</li>").join("") +
-            '</ul><div class="welcome-dots" aria-hidden="true">' +
+            '</p><div class="welcome-map" role="list">' +
+            mapHtml +
+            '</div><div class="welcome-dots" aria-hidden="true">' +
             WELCOME_STEPS.map(
               (_, i) => "<span" + (i === step ? ' class="on"' : "") + "></span>",
             ).join("") +

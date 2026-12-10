@@ -29,10 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAddCheck
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.PlaylistAddCheck
 import androidx.compose.material.icons.filled.Apartment
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Notifications
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.RateReview
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.PictureAsPdf
@@ -75,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -335,6 +340,7 @@ private fun HotelPulseWorkspace(
     val reportBundle by viewModel.reportBundleState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusyAction.collectAsStateWithLifecycle()
     val snackbarMsg by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val hasSeenWelcomeGuide by viewModel.hasSeenWelcomeGuide.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMsg) {
@@ -348,6 +354,9 @@ private fun HotelPulseWorkspace(
     var openAddReviewSheet by remember { mutableStateOf(false) }
     var selectedReviewIdToOpen by remember { mutableStateOf<String?>(null) }
     var showAlertsSheet by remember { mutableStateOf(false) }
+    var showWelcomeGuide by rememberSaveable(currentUserId, isDemoMode) {
+        mutableStateOf(!hasSeenWelcomeGuide)
+    }
     var actionsInitialSegment by remember { mutableStateOf<Int?>(null) }
 
     if (currentTab != MainDestination.DASHBOARD) {
@@ -437,7 +446,8 @@ private fun HotelPulseWorkspace(
                         activeAlertsCount = operationalAlerts.size,
                         isDemoMode = isDemoMode,
                         onSelectProperty = viewModel::selectProperty,
-                        onOpenAlerts = { showAlertsSheet = true }
+                        onOpenAlerts = { showAlertsSheet = true },
+                        onOpenGuide = { showWelcomeGuide = true }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
@@ -672,6 +682,20 @@ private fun HotelPulseWorkspace(
             }
         )
     }
+
+    if (showWelcomeGuide) {
+        WelcomeTutorialSheet(
+            onDismiss = {
+                viewModel.markWelcomeGuideSeen()
+                showWelcomeGuide = false
+            },
+            onFinishToTab = { dest ->
+                viewModel.markWelcomeGuideSeen()
+                showWelcomeGuide = false
+                currentTab = dest
+            }
+        )
+    }
 }
 
 @Composable
@@ -682,7 +706,8 @@ private fun PropertySelectorHeader(
     activeAlertsCount: Int,
     isDemoMode: Boolean,
     onSelectProperty: (String) -> Unit,
-    onOpenAlerts: () -> Unit
+    onOpenAlerts: () -> Unit,
+    onOpenGuide: () -> Unit = {}
 ) {
     var expanded by remember { mutableStateOf(false) }
     val activeProp = remember(selectedPropertyId) { HotelProperty.byId(selectedPropertyId) }
@@ -781,7 +806,7 @@ private fun PropertySelectorHeader(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 IconButton(
                     onClick = onOpenAlerts,
@@ -807,6 +832,17 @@ private fun PropertySelectorHeader(
                             else MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                }
+
+                IconButton(
+                    onClick = onOpenGuide,
+                    modifier = Modifier.testTag("welcome_guide_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                        contentDescription = stringResource(R.string.welcome_guide_open_cd),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 if (isDemoMode) {
@@ -1092,6 +1128,318 @@ private fun AlertsCenterSheet(
                 }
             }
             Spacer(modifier = Modifier.height(18.dp))
+        }
+    }
+}
+
+private data class WelcomeGuideMapItem(
+    val icon: ImageVector,
+    val where: String,
+    val what: String
+)
+
+private data class WelcomeGuideStep(
+    val heroIcon: ImageVector,
+    val title: String,
+    val intro: String,
+    val items: List<WelcomeGuideMapItem>
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WelcomeTutorialSheet(
+    onDismiss: () -> Unit,
+    onFinishToTab: (MainDestination) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var stepIndex by rememberSaveable { mutableIntStateOf(0) }
+
+    val steps = remember {
+        listOf(
+            WelcomeGuideStep(
+                heroIcon = Icons.Filled.AutoAwesome,
+                title = "Καλώς ήρθατε στο Hotel Pulse",
+                intro = "Δείτε σε 10 δευτερόλεπτα τι κάνει κάθε καρτέλα και πού βρίσκεται κάθε εργαλείο:",
+                items = listOf(
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.Dashboard,
+                        where = "Σήμερα (1η καρτέλα κάτω)",
+                        what = "Συνολική βαθμολογία, κρίσιμες ειδοποιήσεις και επείγουσες κριτικές."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.RateReview,
+                        where = "Κριτικές (2η καρτέλα)",
+                        what = "Όλα τα σχόλια μαζί, αναζήτηση περιοχής (π.χ. «Μύκονος»), φίλτρα & απαντήσεις."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                        where = "Ενέργειες (3η καρτέλα)",
+                        what = "Προτάσεις προτεραιοποίησης, ημερήσιο πλάνο & αναθέσεις στα τμήματα."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.Insights,
+                        where = "Μοτίβα (4η καρτέλα)",
+                        what = "Επαναλαμβανόμενα θέματα σε 7–60 ημέρες σε 1 ή πολλά καταλύματα."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.PictureAsPdf,
+                        where = "Αναφορές (5η καρτέλα)",
+                        what = "Εξαγωγή PDF A4 με γραφήματα & Excel (.xlsx) 3 φύλλων για την ομάδα."
+                    )
+                )
+            ),
+            WelcomeGuideStep(
+                heroIcon = Icons.Filled.RateReview,
+                title = "Τι γράφει ο επισκέπτης",
+                intro = "Κάθε κριτική αναλύεται σε θέματα με ακριβές απόσπασμα, ξεχωρίζοντας εκκρεμότητες από επιθυμίες:",
+                items = listOf(
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.NotificationsActive,
+                        where = "Κορυφή · Κατάλυμα & 🔔",
+                        what = "Επιλέγετε 1 κατάλυμα ή όλα μαζί· το καμπανάκι δείχνει τις ειδοποιήσεις SLA & ορίων."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.Search,
+                        where = "Καρτέλα «Κριτικές»",
+                        what = "Γρήγορη αναζήτηση περιοχής (π.χ. «Μύκονος»), πηγής ή τμήματος + chips 1 πατήματος."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.CheckCircle,
+                        where = "Μέσα στην κριτική",
+                        what = "Οδηγός 3 βημάτων (Επιβεβαίωση → Ανάθεση → Δίγλωσση Απάντηση EL/EN)."
+                    )
+                )
+            ),
+            WelcomeGuideStep(
+                heroIcon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                title = "Σας προτείνει τι να κάνετε",
+                intro = "Τα εκκρεμή παράπονα γίνονται ιεραρχημένες ενέργειες με χρόνο και κόστος, ενώ εντοπίζονται μοτίβα:",
+                items = listOf(
+                    WelcomeGuideMapItem(
+                        icon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
+                        where = "«Ενέργειες» → Προτάσεις",
+                        what = "Κατάταξη βάσει σοβαρότητας × συχνότητας & ημερήσιο πλάνο έως 3 παρεμβάσεων."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.CheckCircle,
+                        where = "«Ενέργειες» → Αναθέσεις",
+                        what = "Παρακολούθηση εργασιών (Ανοικτή → Σε εξέλιξη → Ολοκληρώθηκε) & σημειώσεις τμημάτων."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.Insights,
+                        where = "Καρτέλα «Μοτίβα»",
+                        what = "Επαναλαμβανόμενα αρνητικά θέματα ανά παράθυρο ημερών με κλικ στα αποσπάσματα."
+                    )
+                )
+            ),
+            WelcomeGuideStep(
+                heroIcon = Icons.Filled.CheckCircle,
+                title = "Εσείς αποφασίζετε",
+                intro = "Καμία ανάθεση δεν γίνεται αυτόματα: ελέγχετε, εγκρίνετε, εξάγετε αναφορές και έχετε πάντα βοήθεια:",
+                items = listOf(
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.CheckCircle,
+                        where = "Ανθρώπινος έλεγχος",
+                        what = "Πρώτα πατάτε «Επιβεβαίωση ανάλυσης» και μετά εγκρίνετε την ανάθεση στην ομάδα."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.Filled.PictureAsPdf,
+                        where = "Καρτέλα «Αναφορές»",
+                        what = "Προεπισκόπηση & διαμοιρασμός PDF/Excel 3 φύλλων (KPIs, Μοτίβα, Κριτικές)."
+                    ),
+                    WelcomeGuideMapItem(
+                        icon = Icons.AutoMirrored.Outlined.HelpOutline,
+                        where = "Κουμπί ? στην κορυφή",
+                        what = "Ο οδηγός ανοίγει ξανά όποτε τον χρειαστείτε (ισχύει και σε Demo & Cloud mode)."
+                    )
+                )
+            )
+        )
+    }
+
+    val safeIndex = stepIndex.coerceIn(0, steps.lastIndex)
+    val current = steps[safeIndex]
+    val isLast = safeIndex == steps.lastIndex
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "ΟΔΗΓΟΣ • ${safeIndex + 1} ΑΠΟ ${steps.size}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.testTag("welcome_skip_button")
+                ) {
+                    Text(stringResource(R.string.welcome_guide_skip))
+                }
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.size(56.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = current.heroIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = current.title,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Text(
+                text = current.intro,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                current.items.forEach { item ->
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.padding(11.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = item.icon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = item.where,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = item.what,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp)
+            ) {
+                steps.indices.forEach { idx ->
+                    val active = idx == safeIndex
+                    Surface(
+                        color = if (active) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.outlineVariant,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(7.dp)
+                            .width(if (active) 22.dp else 7.dp)
+                    ) {}
+                }
+            }
+
+            if (isLast) {
+                Button(
+                    onClick = { onFinishToTab(MainDestination.ACTIONS) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("welcome_finish_actions_button")
+                ) {
+                    Text(stringResource(R.string.welcome_guide_cta_actions))
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { stepIndex = (safeIndex - 1).coerceAtLeast(0) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.welcome_guide_back))
+                    }
+                    OutlinedButton(
+                        onClick = { onFinishToTab(MainDestination.DASHBOARD) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.welcome_guide_cta_home))
+                    }
+                }
+            } else {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (safeIndex > 0) {
+                        OutlinedButton(
+                            onClick = { stepIndex = (safeIndex - 1).coerceAtLeast(0) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(stringResource(R.string.welcome_guide_back))
+                        }
+                    }
+                    Button(
+                        onClick = { stepIndex = (safeIndex + 1).coerceAtMost(steps.lastIndex) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("welcome_next_button")
+                    ) {
+                        Text(stringResource(R.string.welcome_guide_next))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
