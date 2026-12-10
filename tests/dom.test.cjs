@@ -56,6 +56,11 @@ test("the guide opens by itself on the first visit", () => {
   assert.equal(page.title(), "Καλώς ήρθες στο HostPulse");
   assert.match(page.dialog.textContent, /1 από 4/);
   assert.equal(page.dialog.querySelectorAll(".welcome-dots span").length, 4);
+  const step1MapItems = page.dialog.querySelectorAll(".welcome-map-item");
+  assert.equal(step1MapItems.length, 5);
+  for (const tabLabel of ["Σήμερα", "Κριτικές", "Ενέργειες", "Μοτίβα", "Προφίλ"]) {
+    assert.ok(page.dialog.textContent.includes(tabLabel), `missing tab ${tabLabel} in guide map`);
+  }
   assert.equal(page.view(), "home");
 });
 
@@ -65,6 +70,10 @@ test("the guide steps forward and back, and its last step opens the recommendati
   for (let i = 0; i < 3; i++) {
     page.click('#detail-dialog [data-action="welcome-step"]:last-child');
     titles.push(page.title());
+    assert.ok(
+      page.dialog.querySelectorAll(".welcome-map-item").length >= 3,
+      `step ${i + 2} should render what & where map cards`,
+    );
   }
   assert.deepEqual(titles, [
     "Καλώς ήρθες στο HostPulse",

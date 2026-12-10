@@ -538,4 +538,39 @@ class ExampleRobolectricTest {
             assertTrue("Guest formula must be prefixed with apostrophe", sheet3Xml.contains("&apos;+GuestWithFormula"))
         }
     }
+
+    @Test
+    fun `welcome onboarding guide flag starts false, persists once seen, and survives resetDemoData`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scopeKey = "test_welcome_${System.nanoTime()}"
+        val store1 = OperationalStateStore(context, scopeKey)
+        store1.clear()
+
+        val vm1 = HotelPulseViewModel(
+            repository = null,
+            aiService = null,
+            operationalStore = store1,
+            currentUserId = "demo",
+            isDemoMode = true
+        )
+        assertFalse("Fresh user should see the welcome tutorial", vm1.hasSeenWelcomeGuide.value)
+
+        vm1.markWelcomeGuideSeen()
+        assertTrue(vm1.hasSeenWelcomeGuide.value)
+        assertTrue(store1.hasSeenWelcomeGuide())
+
+        val store2 = OperationalStateStore(context, scopeKey)
+        val vm2 = HotelPulseViewModel(
+            repository = null,
+            aiService = null,
+            operationalStore = store2,
+            currentUserId = "demo",
+            isDemoMode = true
+        )
+        assertTrue("Returning user must not see welcome tutorial again", vm2.hasSeenWelcomeGuide.value)
+
+        vm2.resetDemoData()
+        assertTrue("Resetting demo data must preserve welcome guide seen status", vm2.hasSeenWelcomeGuide.value)
+        assertTrue(store2.hasSeenWelcomeGuide())
+    }
 }
