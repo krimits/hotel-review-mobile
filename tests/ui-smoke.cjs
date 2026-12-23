@@ -143,6 +143,36 @@ async function step(name, run) {
       await page.screenshot({ path: path.join(OUT, "profile-personalized.png") });
     });
 
+    await step("the k-NN proposals follow the guest question, a rejection and an approval", async () => {
+      await page.locator('[data-action="nav"][data-view="lab"]').first().click();
+      await page.fill("#lab-input", "The air conditioning was broken");
+      await page.click('#lab-form [type="submit"]');
+      const titles = () => page.locator("#lab-result .knn-title").allTextContents();
+      const before = await titles();
+      assert.equal(before.length, 5);
+      await page.check("#lab-guest");
+      assert.notDeepEqual(await titles(), before);
+      await page.click('[data-action="add-lab"]');
+      const card = dialog.locator('[data-task-key$=":maintenance"]');
+      const title = () => card.locator(".task-title").textContent();
+      const first = await title();
+      await card.locator('[data-action="reject"]').first().click();
+      const second = await title();
+      assert.notEqual(second, first);
+      await page.setViewportSize({ width: 360, height: 740 });
+      await card.locator("summary").first().click();
+      await card.locator(".knn-why summary").click();
+      assert.ok((await dialog.locator(".sheet-body").evaluate((el) => el.scrollWidth - el.clientWidth)) <= 0);
+      await card.evaluate((el) => el.scrollIntoView());
+      await page.screenshot({ path: path.join(OUT, "knn-card.png") });
+      await dialog.getByRole("button", { name: "Επιβεβαίωση ανάλυσης" }).click();
+      await card.locator('.primary[data-action="approve"]').click();
+      await dialog.locator('[data-action="close-dialog"]').first().click();
+      await page.reload();
+      const tasks = await page.evaluate(() => JSON.parse(localStorage.getItem("hostpulse.mock.v2")).tasks);
+      assert.equal(tasks.at(-1).title, second);
+    });
+
     await step("no screen scrolls sideways at 360 px", async () => {
       await page.setViewportSize({ width: 360, height: 740 });
       for (const tab of ["home", "reviews", "tasks", "insights", "profile"]) {

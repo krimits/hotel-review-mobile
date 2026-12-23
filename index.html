@@ -707,6 +707,62 @@
         padding: 5px 7px;
         border-radius: 7px;
       }
+      .knn-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-top: 8px;
+      }
+      .knn-row > * {
+        flex: 1;
+      }
+      .knn {
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        margin-top: 10px;
+        padding: 0 12px;
+        font-size: 11px;
+        line-height: 1.7;
+      }
+      .knn > summary {
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+        font-weight: 750;
+        color: var(--brand);
+        list-style: none;
+      }
+      .knn > summary::-webkit-details-marker {
+        display: none;
+      }
+      .knn > summary::after {
+        content: "+";
+        font-size: 16px;
+      }
+      .knn[open] > summary::after {
+        content: "–";
+      }
+      .knn-option,
+      .knn-neighbour {
+        border-top: 1px solid var(--line);
+        padding: 11px 0;
+      }
+      .knn-option b,
+      .knn-title {
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .knn-neighbour {
+        display: flex;
+        justify-content: space-between;
+        gap: 10px;
+        color: var(--muted);
+      }
+      .knn-why p {
+        margin: 0 0 11px;
+      }
       .action-reason {
         font-size: 11px;
         color: var(--muted);
@@ -1880,7 +1936,7 @@
             <strong>Ενέργειες:</strong> Προτάσεις, ημερήσιο πλάνο &amp; αναθέσεις ομάδας.
           </div>
           <div class="desk-map-row">
-            <strong>Μοτίβα:</strong> Επαναλαμβανόμενα θέματα 30–90 ημερών.
+            <strong>Μοτίβα:</strong> Επαναλαμβανόμενα θέματα 7–60 ημερών.
           </div>
           <div class="desk-map-row">
             <strong>Προφίλ &amp; Κορυφή:</strong> Προσωποποίηση, alerts &amp; <em>ΔΟΚΙΜΗ · V2</em>.
@@ -3298,7 +3354,10 @@
         function recurrenceOf(data, review, category) {
           return Math.max(
             1,
-            data.reviews.filter(
+            (data.reviews.some((r) => r.id === review.id)
+              ? data.reviews
+              : [...data.reviews, review]
+            ).filter(
               (r) =>
                 r.p === review.p &&
                 dayDifference(r.date) >= 0 &&
@@ -3446,8 +3505,16 @@
           )
             return false;
           // The options and the profile belong to the proposal, not to the assigned task.
-          const { options, profile, rejectedCount, replacedFirst, ...task } =
-            action;
+          const {
+            options,
+            profile,
+            rejectedCount,
+            replacedFirst,
+            probability,
+            votes,
+            approvals,
+            ...task
+          } = action;
           recordDecision(data, action, action.actionId, 1);
           data.tasks.push({
             ...task,
@@ -3843,6 +3910,7 @@
             }
           }
           data.decisions = [];
+          data.planSettings = normalizePlanSettings();
           if (data.tasks[0]) {
             data.tasks[0].status = "in_progress";
             data.tasks[0].createdAt = "2026-10-19";
@@ -5168,6 +5236,8 @@
         data.alertRules = normalizeAlertRules(data.alertRules);
         data.profile = normalizeProfile(data.profile);
         if (!Array.isArray(data.dismissedAlerts)) data.dismissedAlerts = [];
+        if (!Array.isArray(data.decisions)) data.decisions = [];
+        data.planSettings = normalizePlanSettings(data.planSettings);
         data.tasks.forEach((t) => {
           if (!Array.isArray(t.notes)) t.notes = [];
         });
@@ -5187,10 +5257,19 @@
           alertFilter: "all",
           alertsOpen: false,
           openNoteTaskId: null,
-          weights: { severity: 4, recurrence: 3 },
-          limits: { minutes: 120, budget: 150 },
+          // Stored with the demo state, so a reload keeps the plan's settings.
+          get weights() {
+            return data.planSettings.weights;
+          },
+          get limits() {
+            return data.planSettings.limits;
+          },
           labText: "",
           labResult: null,
+          labProperty: null,
+          labStars: null,
+          labSource: "internal",
+          labGuest: false,
           labAddedId: null,
           detailId: null,
           replyLang: null,
@@ -5526,6 +5605,66 @@
                   '<button class="secondary" data-action="clear-filters">Καθαρισμός φίλτρων</button>',
                 ));
         }
+        const percent = (p) => Math.round(p * 100) + "%";
+        // K nearest incidents behind one option, computed again only for display.
+        function explanationHTML(action) {
+          const { neighbours } = knnRecommend(
+            action.category,
+            action.profile,
+            data.decisions.filter((d) => d.key !== action.key),
+          );
+          const order = KNN_MODEL.memory[action.category].actions.indexOf(
+              action.actionId,
+            ),
+            voters = neighbours.filter((n) => n.votes[order] >= 0);
+          return (
+            `<details class="knn knn-why" data-knn="why:${e(action.key)}"><summary>Δες τον υπολογισμό</summary>` +
+            (voters.length
+              ? `<p>Από τα ${neighbours.length} πιο όμοια περιστατικά, ${voters.length} είχαν δει αυτή την ενέργεια και ${voters.filter((n) => n.votes[order] === 1).length} την ενέκριναν. Όσο πιο όμοιο το περιστατικό, τόσο περισσότερο μετρά η ψήφος του. Αποτέλεσμα: <b>${percent(action.probability)}</b> πιθανότητα έγκρισης.</p>` +
+                voters
+                  .slice(0, 5)
+                  .map((n) => {
+                    const [, stars, recurrence, , , , guest, goal] = n.profile;
+                    return `<div class="knn-neighbour"><span>${n.own ? "<b>Δική σου επιλογή</b> · " : ""}${stars}★ · ${recurrence} ${recurrence === 1 ? "αναφορά" : "αναφορές"} · επισκέπτης ${guest ? "παρών" : "έφυγε"} · ${e(MANAGER_GOALS[KNN_MODEL.goals[goal]].toLowerCase())}<br>${n.votes[order] ? "✓ Εγκρίθηκε" : "✕ Απορρίφθηκε"}</span><b>${percent(n.weight / FULL_DISTANCE)} όμοιο</b></div>`;
+                  })
+                  .join("")
+              : `<p>Κανένα από τα ${neighbours.length} πιο όμοια περιστατικά δεν είχε δει αυτή την ενέργεια. Το ${percent(action.probability)} είναι το γενικό ποσοστό έγκρισής της.</p>`) +
+            `<p class="hint">Τα παραδείγματα είναι συνθετικά. Οι δικές σου επιλογές προστίθενται ως νέα παραδείγματα.</p></details>`
+          );
+        }
+        function optionMeta(o) {
+          return `${e(o.department)} · ${o.effort} λεπτά* · ${o.cost}€*`;
+        }
+        function alternativesHTML(action) {
+          const others = action.options.filter(
+            (o) => o.actionId !== action.actionId,
+          );
+          return (
+            (others.length
+              ? `<details class="knn" data-knn="more:${e(action.key)}"><summary>${others.length === 1 ? "Άλλη 1 επιλογή" : `Άλλες ${others.length} επιλογές`}</summary>${others
+                  .map(
+                    (o) =>
+                      `<div class="knn-option"><div class="task-top"><b>${e(o.title)}</b>${chip(percent(o.probability))}</div><div class="card-meta">${optionMeta(o)}</div><div class="knn-row"><button class="secondary" data-action="approve" data-key="${e(action.key)}" data-id="${o.actionId}" aria-label="Έγκριση: ${e(o.title)}">Έγκριση</button><button class="secondary" data-action="reject" data-key="${e(action.key)}" data-id="${o.actionId}" aria-label="Δεν ταιριάζει: ${e(o.title)}">Δεν ταιριάζει</button></div></div>`,
+                  )
+                  .join("")}</details>`
+              : "") +
+            (action.rejectedCount
+              ? `<button class="text-btn" data-action="restore-rejected" data-key="${e(action.key)}">Επαναφορά όσων απέρριψες (${action.rejectedCount})</button>`
+              : "")
+          );
+        }
+        // Re-rendering replaces the cards; keep the sections the manager had open.
+        function keepOpen(update) {
+          const open = new Set(
+            [...document.querySelectorAll("details[data-knn][open]")].map(
+              (d) => d.dataset.knn,
+            ),
+          );
+          update();
+          document.querySelectorAll("details[data-knn]").forEach((d) => {
+            if (open.has(d.dataset.knn)) d.open = true;
+          });
+        }
         function actionCard(
           action,
           { suggested = true, compact = false, selected = false } = {},
@@ -5595,7 +5734,13 @@
             "</div></div>" +
             '<h3 class="task-title">' +
             e(action.title) +
-            '</h3><div class="card-meta" style="margin-top:5px">' +
+            "</h3>" +
+            (suggested
+              ? '<div class="chips" style="margin-top:6px">' +
+                chip("Ταίριασμα " + percent(action.probability), "green") +
+                "</div>"
+              : "") +
+            '<div class="card-meta" style="margin-top:5px">' +
             e(propName(action.property)) +
             " · " +
             e(action.department) +
@@ -5603,7 +5748,7 @@
             '<blockquote class="evidence">«' +
             e(action.quote) +
             "»</blockquote>" +
-            (!compact
+            (!compact || suggested
               ? '<div class="task-meta"><span>' +
                 e(action.department) +
                 "</span><span>" +
@@ -5621,20 +5766,35 @@
                   : "εκκρεμές αρνητικό σχόλιο") +
                 ", " +
                 action.recurrence +
-                " σχετικές " +
-                (action.recurrence === 1 ? "αναφορά" : "αναφορές") +
-                " τις τελευταίες 30 μέρες στο ίδιο κατάλυμα." +
+                (action.recurrence === 1
+                  ? " σχετική αναφορά"
+                  : " σχετικές αναφορές") +
+                " στο ίδιο κατάλυμα (30 μέρες, μαζί με αυτή)." +
                 (selected ? " <b>Χωρά στο πλάνο σου.</b>" : "") +
+                (action.replacedFirst
+                  ? " Η πρώτη πρόταση, «" +
+                    e(action.options[0].title) +
+                    "», δεν χωρά στα σημερινά όρια."
+                  : "") +
                 "</p>"
               : "") +
             notesHtml +
             '<div class="button-row">' +
             (suggested
-              ? '<button class="primary" data-action="approve" data-key="' +
+              ? '<button class="primary" style="flex-basis:100%" data-action="approve" data-key="' +
                 e(action.key) +
+                '" data-id="' +
+                action.actionId +
                 '">' +
                 icon("check", 15) +
-                "Έγκριση & ανάθεση</button>"
+                "Έγκριση & ανάθεση</button>" +
+                (action.options.length > 1
+                  ? '<button class="secondary" data-action="reject" data-key="' +
+                    e(action.key) +
+                    '" data-id="' +
+                    action.actionId +
+                    '">Δεν ταιριάζει</button>'
+                  : "")
               : action.status === "open"
                 ? '<button class="primary" data-action="start-task" data-id="' +
                   e(action.id) +
@@ -5646,9 +5806,15 @@
                     icon("check", 15) +
                     "Ολοκλήρωση</button>"
                   : chip("✓ Το περιστατικό αντιμετωπίστηκε", "green")) +
-            '<button class="secondary" data-action="review" data-id="' +
-            action.reviewId +
-            '">Κριτική</button></div></article>'
+            // Inside the review itself this button would only reopen the same sheet.
+            (compact
+              ? ""
+              : '<button class="secondary" data-action="review" data-id="' +
+                action.reviewId +
+                '">Κριτική</button>') +
+            "</div>" +
+            (suggested ? alternativesHTML(action) + explanationHTML(action) : "") +
+            "</article>"
           );
         }
         function renderTaskResults() {
@@ -5730,7 +5896,7 @@
                   .map((a) => actionCard(a))
                   .join("")
               : "") +
-            '<p class="hint">* Ο χρόνος και το κόστος είναι ενδεικτικές τιμές του σεναρίου, όχι προβλέψεις πραγματικού μοντέλου. Η κατάταξη χρησιμοποιεί βαρύτητα, επανάληψη και πρόσφατη εμφάνιση.</p>';
+            '<p class="hint">* Ο χρόνος και το κόστος είναι ενδεικτικές τιμές του καταλόγου ενεργειών. Ποιο περιστατικό προηγείται το ορίζουν η βαρύτητα, η επανάληψη και το πόσο πρόσφατο είναι. Ποια ενέργεια ταιριάζει το προτείνει μοντέλο k-NN, εκπαιδευμένο σε συνθετικές επιλογές.</p>';
         }
         function tasks() {
           return (
@@ -5811,26 +5977,28 @@
           const analysis = ui.labResult,
             review = {
               id: -1,
-              p: ui.property === "all" ? "p1" : ui.property,
+              p: ui.labProperty || (ui.property === "all" ? "p1" : ui.property),
               date: DEMO_DATE,
+              stars:
+                ui.labStars ||
+                (analysis.rating === null ? 3 : Math.round(analysis.rating)),
+              guestPresent: ui.labGuest,
               text: ui.labText,
             };
           $("lab-result").innerHTML =
             analysisHTML(analysis) +
             (analysis.pending.length
               ? '<div class="analysis-heading"><h2>Προτεινόμενες παρεμβάσεις</h2></div>' +
+                guestToggleHTML("lab-guest", ui.labGuest) +
                 analysis.pending
                   .map((i) => {
-                    const a = recommendationFor(review, i);
-                    return (
-                      '<div class="card"><div class="card-meta">' +
-                      e(a.department) +
-                      '</div><h3 class="task-title">' +
-                      e(a.title) +
-                      '</h3><blockquote class="evidence">«' +
-                      e(a.quote) +
-                      "»</blockquote></div>"
-                    );
+                    const a = recommendationFor(data, review, i);
+                    return `<div class="card"><div class="card-meta">${e(CATEGORIES[i.category].label)}</div><blockquote class="evidence">«${e(a.quote)}»</blockquote>${a.options
+                      .map(
+                        (o) =>
+                          `<div class="knn-option"><div class="task-top"><b class="knn-title">${e(o.title)}</b>${chip(percent(o.probability), o === a.options[0] ? "green" : "dark")}</div><div class="card-meta">${optionMeta(o)}</div></div>`,
+                      )
+                      .join("")}${explanationHTML(a)}</div>`;
                   })
                   .join("")
               : notice(
@@ -5860,10 +6028,7 @@
                   '<option value="' +
                   v +
                   '"' +
-                  (v ===
-                  (analysis.rating === null ? 3 : Math.round(analysis.rating))
-                    ? " selected"
-                    : "") +
+                  (v === review.stars ? " selected" : "") +
                   ">" +
                   v +
                   " / 5</option>",
@@ -5877,6 +6042,9 @@
               : "Προσθήκη ως κριτική δείγματος") +
             "</button></div>";
         }
+        function guestToggleHTML(id, checked) {
+          return `<div class="card"><label class="settings-label" style="border:0;padding:0" for="${id}"><span><b>Ο επισκέπτης είναι ακόμα στο κατάλυμα;</b><br><small style="color:var(--muted)">Αλλάζει ποιες ενέργειες έχουν νόημα, π.χ. αλλαγή δωματίου.</small></span><input id="${id}" type="checkbox"${checked ? " checked" : ""}></label></div>`;
+        }
         function lab() {
           return (
             head(
@@ -5885,7 +6053,7 @@
               "Δες πώς ένα κείμενο γίνεται ανάλυση και πρόταση ενέργειας.",
             ) +
             notice(
-              "Οι αναλύσεις είναι <b>τοπικές προσομοιώσεις</b> με ελληνικό και αγγλικό λεξικό. Δεν χρησιμοποιείται εκπαιδευμένο μοντέλο ή εξωτερικό API.",
+              "Το κείμενο αναλύεται με <b>ελληνικό και αγγλικό λεξικό</b>. Τις ενέργειες τις προτείνει <b>μοντέλο k-NN</b>, εκπαιδευμένο σε συνθετικά δεδομένα. Όλα τρέχουν τοπικά, χωρίς εξωτερικό API.",
             ) +
             '<form id="lab-form" class="lab-form" style="margin-top:18px"><label for="lab-input" class="field-label">Κείμενο κριτικής</label><textarea class="form-text" id="lab-input" maxlength="5000" placeholder="Γράψε ή επικόλλησε την κριτική σου…" required>' +
             e(ui.labText) +
@@ -5931,7 +6099,14 @@
               "Εξατομίκευσε τα στοιχεία της επιχείρησης και τις ενεργές ειδοποιήσεις.",
             ) +
             `<section class="profile-hero-card" aria-label="Στοιχεία υπευθύνου"><div class="profile-hero-top"><div class="avatar" aria-hidden="true">${e(initials)}</div><div><h2>${e(prof.managerName)}</h2><p class="profile-hero-sub">${e(prof.roleTitle)} · ${e(prof.groupName)}</p></div></div><div class="profile-kpis"><div class="profile-kpi"><span>Καταλύματα</span><strong>${PROPS.length} (${cities} περιοχές)</strong></div><div class="profile-kpi"><span>Απαντήσεις</span><strong>${repliedPct}% (${stats.total - stats.pendingReplies}/${stats.total})</strong></div><div class="profile-kpi"><span>Ενεργά alerts</span><strong>${activeAlerts.length}</strong></div></div></section>` +
-            `<div class="card"><h2 class="small-title">Εξατομίκευση επιχείρησης & υπογραφής</h2><p class="body-text">Τα στοιχεία εμφανίζονται στο προφίλ, στις αναφορές PDF/Excel και στην υπογραφή των προσχεδίων απαντήσεων (Ελληνικά &amp; English).</p><form id="profile-form" class="profile-form-grid"><div><label class="field-label" for="profile-manager">Ονοματεπώνυμο υπευθύνου</label><input class="profile-input" id="profile-manager" name="managerName" type="text" maxlength="80" value="${e(prof.managerName)}" required></div><div><label class="field-label" for="profile-role">Ρόλος / θέση</label><input class="profile-input" id="profile-role" name="roleTitle" type="text" maxlength="80" value="${e(prof.roleTitle)}" required></div><div><label class="field-label" for="profile-group">Επωνυμία ξενοδοχείου / ομίλου</label><input class="profile-input" id="profile-group" name="groupName" type="text" maxlength="80" value="${e(prof.groupName)}" required></div><div><label class="field-label" for="profile-tone">Προεπιλεγμένο ύφος απαντήσεων</label><select class="select" id="profile-tone" name="replyTone"><option value="warm"${prof.replyTone === "warm" ? " selected" : ""}>Ζεστό &amp; φιλόξενο</option><option value="formal"${prof.replyTone === "formal" ? " selected" : ""}>Επίσημο &amp; εταιρικό</option></select></div><button type="submit" class="primary full" style="margin-top:4px">Αποθήκευση προφίλ</button></form></div>` +
+            `<div class="card"><h2 class="small-title">Εξατομίκευση επιχείρησης & υπογραφής</h2><p class="body-text">Τα στοιχεία εμφανίζονται στο προφίλ, στις αναφορές PDF/Excel και στην υπογραφή των προσχεδίων απαντήσεων (Ελληνικά &amp; English).</p><form id="profile-form" class="profile-form-grid"><div><label class="field-label" for="profile-manager">Ονοματεπώνυμο υπευθύνου</label><input class="profile-input" id="profile-manager" name="managerName" type="text" maxlength="80" value="${e(prof.managerName)}" required></div><div><label class="field-label" for="profile-role">Ρόλος / θέση</label><input class="profile-input" id="profile-role" name="roleTitle" type="text" maxlength="80" value="${e(prof.roleTitle)}" required></div><div><label class="field-label" for="profile-group">Επωνυμία ξενοδοχείου / ομίλου</label><input class="profile-input" id="profile-group" name="groupName" type="text" maxlength="80" value="${e(prof.groupName)}" required></div><div><label class="field-label" for="profile-tone">Προεπιλεγμένο ύφος απαντήσεων</label><select class="select" id="profile-tone" name="replyTone"><option value="warm"${prof.replyTone === "warm" ? " selected" : ""}>Ζεστό &amp; φιλόξενο</option><option value="formal"${prof.replyTone === "formal" ? " selected" : ""}>Επίσημο &amp; εταιρικό</option></select></div><div><label class="field-label" for="profile-goal">Τι προτιμάς στις λύσεις;</label><select class="select" id="profile-goal" name="managerGoal">${Object.entries(
+              MANAGER_GOALS,
+            )
+              .map(
+                ([v, t]) =>
+                  `<option value="${v}"${prof.managerGoal === v ? " selected" : ""}>${t}</option>`,
+              )
+              .join("")}</select><p class="hint" style="margin:6px 0 0">Αλλάζει τη σειρά των προτεινόμενων ενεργειών.</p></div><button type="submit" class="primary full" style="margin-top:4px">Αποθήκευση προφίλ</button></form></div>` +
             `<div class="card"><div class="task-top"><h2 class="small-title" style="margin:0">Ζωντανές ειδοποιήσεις εφαρμογής</h2>${chip(`${activeAlerts.length} ενεργές`, activeAlerts.length ? "red" : "green")}</div><p class="body-text" style="margin-top:6px">Κάθε επιλογή ενημερώνει <b>άμεσα</b> το καμπανάκι στην κορυφή και το banner της Αρχικής οθόνης.</p>` +
             `<label class="settings-label" for="setting-ratingDrop"><span><b>Χαμηλές βαθμολογίες (≤ ${rules.lowRatingMax}★)</b><br><small style="color:var(--muted)">Ειδοποίηση για ανεπίλυτες χαμηλές κριτικές</small></span><input id="setting-ratingDrop" data-setting="ratingDrop" type="checkbox"${lowRatingOn ? " checked" : ""}></label>` +
             `<label class="settings-label" for="alert-toggle-overdue"><span><b>Εκπρόθεσμες εργασίες (SLA ≥ ${rules.overdueHours}ω)</b><br><small style="color:var(--muted)">Αναθέσεις τμημάτων που ξεπέρασαν το όριο χρόνου</small></span><input id="alert-toggle-overdue" data-alert-rule="enableOverdue" type="checkbox"${rules.enableOverdue ? " checked" : ""}></label>` +
@@ -5995,6 +6170,8 @@
           if (!analysis.pending.length) {
             if (analysis.triage === "real_resolved")
               return chip("Ήδη λυμένο", "green");
+            if (analysis.needsReview.length)
+              return chip("Χρειάζεται έλεγχος", "amber");
             if (analysis.triage === "hypothetical")
               return chip("Επιθυμία · χωρίς εργασία", "amber");
             return chip("Χωρίς εκκρεμότητα", "green");
@@ -6028,7 +6205,9 @@
               1,
               step1Done ? "done" : step1Current ? "current" : "",
               "1. Επιβεβαίωση ανάλυσης",
-              !hasPending
+              !hasPending && analysis.needsReview.length
+                ? "Αρνητικό σχόλιο χωρίς σαφές θέμα: διάβασέ το ο ίδιος."
+                : !hasPending
                 ? "Δεν εντοπίστηκε εκκρεμές πρόβλημα που να απαιτεί έγκριση."
                 : isChecked
                   ? "Ο υπεύθυνος έλεγξε και επιβεβαίωσε το απόσπασμα."
@@ -6078,7 +6257,7 @@
             const key = actionKey(review.id, issue.category);
             return (
               data.tasks.find((t) => t.key === key) ||
-              recommendationFor(review, issue)
+              recommendationFor(data, review, issue)
             );
           });
           const loc = propLoc(review.p);
@@ -6106,6 +6285,9 @@
             "<h3>Τι δείχνει η προσομοίωση</h3>" +
             analysisHTML(analysis) +
             "<h3>Επόμενες ενέργειες</h3>" +
+            (actions.some((a) => !a.status)
+              ? guestToggleHTML("guest-present", Boolean(review.guestPresent))
+              : "") +
             (actions.length
               ? actions
                   .map((a) =>
@@ -6117,6 +6299,8 @@
                     ? "Το κείμενο αναφέρει ότι το πρόβλημα λύθηκε. Δεν προτείνεται νέα εργασία."
                     : analysis.triage === "hypothetical"
                       ? "Η επιθυμία καταγράφεται για αξιολόγηση. Δεν δημιουργείται εργασία ως πραγματικό παράπονο."
+                      : analysis.needsReview.length
+                        ? "Υπάρχει αρνητικό σχόλιο χωρίς σαφές θέμα. Διάβασε την κριτική και αποφάσισε εσύ αν χρειάζεται ενέργεια."
                       : "Δεν εντοπίστηκε συγκεκριμένο εκκρεμές πρόβλημα. Μπορείς να απαντήσεις στον επισκέπτη.",
                 )) +
             '<h3>Απάντηση στον επισκέπτη</h3><form id="reply-form"><div class="reply-toolbar"><div class="reply-pill-group" role="group" aria-label="Γλώσσα προσχεδίου απάντησης"><button type="button" class="reply-pill ' +
@@ -6160,24 +6344,25 @@
         }
         function refreshAfterMutation() {
           save();
-          render();
-          if ($("detail-dialog").open && ui.detailId)
-            openReview(ui.detailId, true);
+          keepOpen(() => {
+            render();
+            if ($("detail-dialog").open && ui.detailId)
+              openReview(ui.detailId, true);
+          });
         }
-        function findAction(key) {
-          const direct = recommendations(
-            data,
-            ui.property,
-            ui.weights,
-            ui.limits,
-          ).find((a) => a.key === key);
-          if (direct) return direct;
+        function findAction(key, actionId) {
           const [id, category] = key.split(":"),
             review = data.reviews.find((r) => r.id === Number(id)),
             issue =
               review &&
               analyze(review.text).pending.find((i) => i.category === category);
-          return issue ? recommendationFor(review, issue) : null;
+          if (!issue) return null;
+          // From the ranked list when possible: the assigned task keeps its score.
+          const action =
+            recommendations(data, ui.property, ui.weights, ui.limits).find(
+              (a) => a.key === key,
+            ) || recommendationFor(data, review, issue);
+          return applyOption(action, actionId);
         }
         function reviewCard(review) {
           const analysis = analyze(review.text),
@@ -6322,7 +6507,7 @@
           if (!$("detail-dialog").open) $("detail-dialog").showModal();
         }
         function analysisHTML(analysis) {
-          return `<div class="card"><div class="task-top"><h2 class="small-title" style="margin:0">Συνολικό συναίσθημα</h2>${chip(LABELS[analysis.binaryLabel], tone(analysis.binaryLabel))}</div><p class="hint">Ετικέτα θετικής / αρνητικής εμπειρίας · τοπική προσομοίωση. Έλεγξε και τα επιμέρους θέματα.</p><div class="chips">${chip(LABELS[analysis.triage], tone(analysis.triage))}${chip("Πειραματική διαλογή", "amber")}</div><div class="divider"></div><h3 class="small-title">Συγκεκριμένα θέματα</h3>${analysis.aspects.length ? analysis.aspects.map((a) => `<div class="aspect-row"><span>${e(a.label)}</span>${chip(LABELS[a.sentiment], tone(a.sentiment))}</div>`).join("") : '<p class="body-text">Δεν εντοπίστηκαν θέματα με αρκετές ενδείξεις.</p>'}<p class="hint">Τα παραπάνω δεν είναι έξοδοι του DistilBERT ή του ABSA API. Η επιβεβαίωση του υπευθύνου απαιτείται πριν από την ανάθεση.</p></div>`;
+          return `<div class="card"><div class="task-top"><h2 class="small-title" style="margin:0">Συνολικό συναίσθημα</h2>${chip(LABELS[analysis.binaryLabel], tone(analysis.binaryLabel))}</div><p class="hint">Ετικέτα θετικής / αρνητικής εμπειρίας · τοπική προσομοίωση. Έλεγξε και τα επιμέρους θέματα.</p><div class="chips">${chip(LABELS[analysis.triage], tone(analysis.triage))}${chip("Πειραματική διαλογή", "amber")}</div><div class="divider"></div><h3 class="small-title">Συγκεκριμένα θέματα</h3>${analysis.aspects.length ? analysis.aspects.map((a) => `<div class="aspect-row"><span>${e(a.label)}</span>${chip(LABELS[a.sentiment], tone(a.sentiment))}</div>`).join("") : '<p class="body-text">Δεν εντοπίστηκαν θέματα με αρκετές ενδείξεις.</p>'}${analysis.needsReview.length ? `<div class="divider"></div><h3 class="small-title">Χρειάζεται έλεγχος</h3><p class="body-text">Αρνητικά σχόλια που δεν λένε καθαρά σε τι αναφέρονται:</p>${analysis.needsReview.map((q) => `<blockquote class="evidence">«${e(q)}»</blockquote>`).join("")}` : ""}<p class="hint">Τα παραπάνω δεν είναι έξοδοι του DistilBERT ή του ABSA API. Η επιβεβαίωση του υπευθύνου απαιτείται πριν από την ανάθεση.</p></div>`;
         }
         function labResult() {
           legacyLabResult();
@@ -6337,7 +6522,7 @@
               )
                 .map(
                   ([v, t]) =>
-                    `<option value="${v}"${v === "internal" ? " selected" : ""}>${e(t)}</option>`,
+                    `<option value="${v}"${v === ui.labSource ? " selected" : ""}>${e(t)}</option>`,
                 )
                 .join("")}</select></div>`,
             );
@@ -6347,7 +6532,7 @@
             legacyProfile() +
             `<div class="card"><h2 class="small-title">Αναφορές PDF & Excel (V2)</h2><p class="body-text">Εξήγαγε στατιστικά, επαναλαμβανόμενα μοτίβα, προτεραιοποιημένες ενέργειες και κριτικές σε εκτυπώσιμο PDF ή αρχείο Excel (.xlsx) 3 φύλλων για διαμοιρασμό με την ομάδα.</p><button class="secondary full" style="margin-top:12px" data-action="report-open">${icon("report", 16)}Δημιουργία αναφοράς PDF / Excel</button></div>` +
             `<div class="card"><h2 class="small-title">Πρώτη φορά εδώ;</h2><p class="body-text">Ο οδηγός εξηγεί σε τέσσερα βήματα τι κάνει κάθε οθόνη και πού βρίσκονται η αναζήτηση, οι συστάσεις και οι αναφορές.</p><button class="secondary full" style="margin-top:12px" data-action="welcome-open">Άνοιγμα οδηγού χρήσης</button></div>` +
-            `<div class="card"><h2 class="small-title">Από το μοντέλο στην καθημερινή λειτουργία</h2><p class="body-text">Το mobile app σχεδιάζεται πάνω στο έργο hotel-review-nlp: συνολικό συναίσθημα, θέματα με τεκμήρια, συστάσεις και ανθρώπινη απόφαση. Στο τρέχον mock χρησιμοποιούνται τοπικές προσομοιώσεις.</p><p class="scene-note">Η αξιολόγηση του δυαδικού ταξινομητή αφορά αγγλικά δεδομένα Booking.com. Δεν αποδεικνύει ακρίβεια ελληνικών, ανάλυσης ανά θέμα ή επιχειρησιακής διαλογής. Το πραγματικό triage παραμένει πειραματικό.</p></div>`
+            `<div class="card"><h2 class="small-title">Από το μοντέλο στην καθημερινή λειτουργία</h2><p class="body-text">Το mobile app σχεδιάζεται πάνω στο έργο hotel-review-nlp: συνολικό συναίσθημα, θέματα με τεκμήρια, συστάσεις και ανθρώπινη απόφαση. Εδώ η ανάλυση κειμένου γίνεται με λεξικό, ενώ τις ενέργειες τις προτείνει μοντέλο k-NN εκπαιδευμένο σε συνθετικά δεδομένα.</p><p class="scene-note">Η αξιολόγηση του δυαδικού ταξινομητή αφορά αγγλικά δεδομένα Booking.com. Δεν αποδεικνύει ακρίβεια ελληνικών, ανάλυσης ανά θέμα ή επιχειρησιακής διαλογής. Το πραγματικό triage παραμένει πειραματικό.</p></div>`
           );
         }
         // First-use guide: shown once per browser, reopened from "?" or the profile.
@@ -6377,7 +6562,7 @@
               {
                 icon: "insights",
                 where: "Μοτίβα (4η καρτέλα)",
-                what: "Θέματα που επαναλαμβάνονται σε 30, 60 ή 90 μέρες.",
+                what: "Θέματα που επαναλαμβάνονται σε 7, 14, 30 ή 60 μέρες.",
               },
               {
                 icon: "profile",
@@ -6416,7 +6601,7 @@
               {
                 icon: "tasks",
                 where: "«Ενέργειες» → Προτάσεις",
-                what: "Κατάταξη βάσει βαρύτητας & επανάληψης + ημερήσιο πλάνο με όρια χρόνου/κόστους.",
+                what: "5 ενέργειες ανά παράπονο με ποσοστό ταιριάσματος + ημερήσιο πλάνο με όρια χρόνου/κόστους.",
               },
               {
                 icon: "check",
@@ -6426,7 +6611,7 @@
               {
                 icon: "insights",
                 where: "Καρτέλα «Μοτίβα»",
-                what: "Επαναλαμβανόμενα θέματα σε 30/60/90 μέρες σε 1 ή πολλά καταλύματα.",
+                what: "Επαναλαμβανόμενα θέματα σε 7/14/30/60 μέρες σε 1 ή πολλά καταλύματα.",
               },
             ],
           },
@@ -6925,7 +7110,7 @@
             renderTaskResults();
           }
           if (action === "approve") {
-            const candidate = findAction(target.dataset.key);
+            const candidate = findAction(target.dataset.key, id);
             if (candidate && !data.checked[candidate.reviewId]) {
               openReview(candidate.reviewId);
               toast(
@@ -6939,6 +7124,26 @@
                   candidate.department +
                   "» — μέσα στο demo.",
               );
+            }
+          }
+          if (action === "reject") {
+            const key = target.dataset.key,
+              inDialog = $("detail-dialog").contains(target),
+              candidate = findAction(key, id);
+            if (candidate && rejectAction(data, candidate, id)) {
+              refreshAfterMutation();
+              (inDialog ? $("detail-dialog") : $("main"))
+                .querySelector(
+                  `[data-task-key="${CSS.escape(key)}"] [data-action="reject"]`,
+                )
+                ?.focus();
+              toast("Το σημείωσα. Δες την επόμενη πρόταση.");
+            }
+          }
+          if (action === "restore-rejected") {
+            if (restoreRejected(data, target.dataset.key)) {
+              refreshAfterMutation();
+              toast("Επανήλθαν οι ενέργειες που είχες απορρίψει.");
             }
           }
           if (action === "start-task" || action === "complete-task") {
@@ -6959,6 +7164,7 @@
           }
           if (action === "sample") {
             ui.labText = LAB_SAMPLES[value] || "";
+            ui.labStars = null;
             ui.labAddedId = null;
             ui.labResult = analyze(ui.labText);
             $("lab-input").value = ui.labText;
@@ -6987,6 +7193,7 @@
               date: DEMO_DATE,
               stars: Number($("lab-rating").value),
               reply: false,
+              guestPresent: ui.labGuest,
               text: ui.labText,
             };
             data.reviews.push(review);
@@ -7064,6 +7271,10 @@
             ui.labText = "";
             ui.labResult = null;
             ui.labAddedId = null;
+            ui.labProperty = null;
+            ui.labStars = null;
+            ui.labSource = "internal";
+            ui.labGuest = false;
             ui.detailId = null;
             ui.replyLang = null;
             ui.replyTone = null;
@@ -7084,6 +7295,7 @@
           }
           if (target.id === "lab-input") {
             ui.labText = target.value;
+            ui.labStars = null;
             ui.labResult = null;
             ui.labAddedId = null;
             $("lab-result").innerHTML = "";
@@ -7096,7 +7308,8 @@
             const name = target.id.replace("weight-", "");
             ui.weights[name] = Number(target.value);
             $(target.id + "-value").value = target.value + "/5";
-            renderTaskResults();
+            save();
+            keepOpen(renderTaskResults);
           }
         });
         document.addEventListener("change", (event) => {
@@ -7105,6 +7318,22 @@
             ui.property = target.value;
             render();
             $("main").scrollTop = 0;
+          }
+          if (target.id === "guest-present") {
+            const review = data.reviews.find((r) => r.id === ui.detailId);
+            if (review) {
+              review.guestPresent = target.checked;
+              refreshAfterMutation();
+              $("guest-present")?.focus();
+            }
+          }
+          if (/^lab-(?:guest|property|rating|source)$/.test(target.id)) {
+            if (target.id === "lab-guest") ui.labGuest = target.checked;
+            if (target.id === "lab-property") ui.labProperty = target.value;
+            if (target.id === "lab-rating") ui.labStars = Number(target.value);
+            if (target.id === "lab-source") ui.labSource = target.value;
+            keepOpen(labResult);
+            $(target.id)?.focus();
           }
           if (target.id === "source-filter") {
             ui.source = target.value;
@@ -7132,7 +7361,8 @@
           }
           if (target.id === "plan-time") {
             ui.limits.minutes = Number(target.value);
-            renderTaskResults();
+            save();
+            keepOpen(renderTaskResults);
           }
           if (target.id === "report-property") {
             ui.report.property = target.value;
@@ -7178,7 +7408,8 @@
           }
           if (target.id === "plan-budget") {
             ui.limits.budget = Number(target.value);
-            renderTaskResults();
+            save();
+            keepOpen(renderTaskResults);
           }
           if (target.dataset.alertRule) {
             const ruleKey = target.dataset.alertRule;
@@ -7218,6 +7449,7 @@
               roleTitle: els.roleTitle?.value,
               groupName: els.groupName?.value,
               replyTone: els.replyTone?.value,
+              managerGoal: els.managerGoal?.value,
             });
             save();
             render();
