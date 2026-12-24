@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -89,10 +90,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -108,6 +108,7 @@ import com.example.auth.authStateFlow
 import com.example.auth.signOutUser
 import com.example.data.HotelRepository
 import com.example.data.OperationalStateStore
+import com.example.domain.KnnRecommender
 import com.example.firebase.configureAppCheck
 import com.example.model.AlertRulesConfig
 import com.example.model.CriticalAlertKind
@@ -299,9 +300,9 @@ private fun HotelPulseWorkspace(
     onExitDemoMode: () -> Unit
 ) {
     val context = LocalContext.current
-    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val credentialManagerLazy = remember(context) { lazy { CredentialManager.create(context) } }
+    val knnModel = remember(context) { KnnRecommender.fromAssets(context.applicationContext) }
 
     val viewModel: HotelPulseViewModel = viewModel(
         key = if (isDemoMode) "demo_vm" else "cloud_$currentUserId",
@@ -315,7 +316,8 @@ private fun HotelPulseWorkspace(
                         scopeKey = if (isDemoMode) "demo" else currentUserId
                     ),
                     currentUserId = currentUserId,
-                    isDemoMode = isDemoMode
+                    isDemoMode = isDemoMode,
+                    knnModel = knnModel
                 )
             }
         }
@@ -353,7 +355,7 @@ private fun HotelPulseWorkspace(
     var currentTab by rememberSaveable { mutableStateOf(MainDestination.DASHBOARD) }
     var openAddReviewSheet by remember { mutableStateOf(false) }
     var selectedReviewIdToOpen by remember { mutableStateOf<String?>(null) }
-    var showAlertsSheet by remember { mutableStateOf(false) }
+    var showAlertsSheet by rememberSaveable { mutableStateOf(false) }
     var showWelcomeGuide by rememberSaveable(currentUserId, isDemoMode) {
         mutableStateOf(!hasSeenWelcomeGuide)
     }
@@ -365,21 +367,13 @@ private fun HotelPulseWorkspace(
         }
     }
 
-    var useNavigationRail by remember { mutableStateOf(false) }
-
     val allReviews = (uiState as? ReviewsUiState.Success)?.reviews.orEmpty()
     val countsByProperty = remember(allReviews, opsState.reviewPropertyMap) {
         allReviews.groupingBy { opsState.reviewPropertyMap[it.id] ?: "p1" }.eachCount()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { size ->
-                val widthDp = with(density) { size.width.toDp() }
-                useNavigationRail = widthDp >= 600.dp
-            }
-    ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useNavigationRail = maxWidth >= 600.dp
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -475,11 +469,13 @@ private fun HotelPulseWorkspace(
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = MaterialTheme.colorScheme.error
                                     )
-                                    Button(
-                                        onClick = onEnterDemoMode,
-                                        modifier = Modifier.testTag("error_enter_demo_button")
-                                    ) {
-                                        Text(stringResource(R.string.auth_demo_button))
+                                    if (!isDemoMode) {
+                                        Button(
+                                            onClick = onEnterDemoMode,
+                                            modifier = Modifier.testTag("error_enter_demo_button")
+                                        ) {
+                                            Text(stringResource(R.string.auth_demo_button))
+                                        }
                                     }
                                     OutlinedButton(
                                         onClick = {
@@ -551,6 +547,7 @@ private fun HotelPulseWorkspace(
                                             selectedPropertyId = selectedPropertyId,
                                             reviewPropertyMap = opsState.reviewPropertyMap,
                                             checkedReviewIds = opsState.checkedReviewIds,
+                                            guestPresentMap = opsState.guestPresentMap,
                                             assignedTasks = opsState.assignedTasks,
                                             recommendations = recommendations,
                                             isBusy = isBusy,
@@ -568,8 +565,15 @@ private fun HotelPulseWorkspace(
                                             onToggleNeedsConfirmation = viewModel::toggleNeedsConfirmationOnly,
                                             onClearAllFilters = viewModel::clearAllReviewFilters,
                                             onConfirmReviewAnalysis = viewModel::confirmReviewAnalysis,
-                                            onApproveAndAssignAction = { action ->
-                                                viewModel.approveAndAssignAction(action)
+                                            onSetGuestPresent = viewModel::setGuestPresent,
+                                            onRejectAction = { action, actionId ->
+                                                viewModel.rejectAction(action, actionId)
+                                            },
+                                            onRestoreRejected = { key ->
+                                                viewModel.restoreRejected(key)
+                                            },
+                                            onApproveAndAssignAction = { action, selectedActionId ->
+                                                viewModel.approveAndAssignAction(action, selectedActionId)
                                             },
                                             onStartTask = viewModel::startTask,
                                             onCompleteTask = viewModel::completeTask,
@@ -592,14 +596,22 @@ private fun HotelPulseWorkspace(
                                             assignedTasks = assignedTasks,
                                             weights = opsState.weights,
                                             limits = opsState.limits,
+                                            managerGoal = opsState.managerGoal,
                                             alertRules = opsState.alertRules,
                                             initialSegment = actionsInitialSegment,
                                             onConsumeInitialSegment = { actionsInitialSegment = null },
                                             onUpdateWeights = viewModel::updatePriorityWeights,
                                             onUpdateLimits = viewModel::updatePlanLimits,
+                                            onUpdateManagerGoal = viewModel::setManagerGoal,
                                             onConfirmAnalysis = viewModel::confirmReviewAnalysis,
-                                            onApproveAndAssign = { action ->
-                                                viewModel.approveAndAssignAction(action)
+                                            onRejectAction = { action, actionId ->
+                                                viewModel.rejectAction(action, actionId)
+                                            },
+                                            onRestoreRejected = { key ->
+                                                viewModel.restoreRejected(key)
+                                            },
+                                            onApproveAndAssign = { action, selectedActionId ->
+                                                viewModel.approveAndAssignAction(action, selectedActionId)
                                             },
                                             onStartTask = viewModel::startTask,
                                             onCompleteTask = viewModel::completeTask,
@@ -817,7 +829,7 @@ private fun PropertySelectorHeader(
                             if (activeAlertsCount > 0) {
                                 Badge(
                                     containerColor = SentimentNegative,
-                                    contentColor = MaterialTheme.colorScheme.onError
+                                    contentColor = Color.White
                                 ) {
                                     Text(if (activeAlertsCount > 99) "99+" else "$activeAlertsCount")
                                 }
@@ -1217,8 +1229,8 @@ private fun WelcomeTutorialSheet(
                 items = listOf(
                     WelcomeGuideMapItem(
                         icon = Icons.AutoMirrored.Filled.PlaylistAddCheck,
-                        where = "«Ενέργειες» → Προτάσεις",
-                        what = "Κατάταξη βάσει σοβαρότητας × συχνότητας & ημερήσιο πλάνο έως 3 παρεμβάσεων."
+                        where = "«Ενέργειες» → Προτάσεις (k-NN)",
+                        what = "Εκπαιδευμένο μοντέλο k-NN με % match, «Δεν ταιριάζει», εναλλακτικές, εξήγηση & ημερήσιο πλάνο έως 3 παρεμβάσεων."
                     ),
                     WelcomeGuideMapItem(
                         icon = Icons.Filled.CheckCircle,

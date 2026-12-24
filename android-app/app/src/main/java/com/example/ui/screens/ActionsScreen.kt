@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,10 +30,14 @@ import androidx.compose.material.icons.filled.AssignmentTurnedIn
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Euro
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -79,6 +84,7 @@ import com.example.model.ActionTaskStatus
 import com.example.model.AlertRulesConfig
 import com.example.model.AssignedActionTask
 import com.example.model.DailyActionPlan
+import com.example.model.ManagerGoal
 import com.example.model.PlanLimits
 import com.example.model.PriorityWeights
 import com.example.model.RecommendedAction
@@ -99,13 +105,17 @@ fun ActionsScreen(
     assignedTasks: List<AssignedActionTask>,
     weights: PriorityWeights,
     limits: PlanLimits,
+    managerGoal: ManagerGoal = ManagerGoal.LASTING,
     alertRules: AlertRulesConfig = AlertRulesConfig(),
     initialSegment: Int? = null,
     onConsumeInitialSegment: () -> Unit = {},
     onUpdateWeights: (Int, Int) -> Unit,
     onUpdateLimits: (Int, Int) -> Unit,
+    onUpdateManagerGoal: (ManagerGoal) -> Unit = {},
     onConfirmAnalysis: (String) -> Unit,
-    onApproveAndAssign: (RecommendedAction) -> Unit,
+    onRejectAction: (RecommendedAction, String) -> Unit = { _, _ -> },
+    onRestoreRejected: (String) -> Unit = {},
+    onApproveAndAssign: (RecommendedAction, String?) -> Unit,
     onStartTask: (String) -> Unit,
     onCompleteTask: (String) -> Unit,
     onAddTaskNote: (String, String, String, String) -> Unit = { _, _, _, _ -> },
@@ -185,9 +195,11 @@ fun ActionsScreen(
                     CapacityAndWeightsCard(
                         weights = weights,
                         limits = limits,
+                        managerGoal = managerGoal,
                         dailyPlan = dailyPlan,
                         onUpdateWeights = onUpdateWeights,
-                        onUpdateLimits = onUpdateLimits
+                        onUpdateLimits = onUpdateLimits,
+                        onUpdateManagerGoal = onUpdateManagerGoal
                     )
                 }
 
@@ -244,7 +256,9 @@ fun ActionsScreen(
                             action = rec,
                             inDailyPlan = true,
                             onConfirmAnalysis = { onConfirmAnalysis(rec.reviewId) },
-                            onApproveAndAssign = { onApproveAndAssign(rec) },
+                            onRejectAction = { actionId -> onRejectAction(rec, actionId) },
+                            onRestoreRejected = { onRestoreRejected(rec.key) },
+                            onApproveAndAssign = { selectedId -> onApproveAndAssign(rec, selectedId) },
                             onOpenReview = { onOpenReviewById(rec.reviewId) }
                         )
                     }
@@ -264,7 +278,9 @@ fun ActionsScreen(
                             action = rec,
                             inDailyPlan = false,
                             onConfirmAnalysis = { onConfirmAnalysis(rec.reviewId) },
-                            onApproveAndAssign = { onApproveAndAssign(rec) },
+                            onRejectAction = { actionId -> onRejectAction(rec, actionId) },
+                            onRestoreRejected = { onRestoreRejected(rec.key) },
+                            onApproveAndAssign = { selectedId -> onApproveAndAssign(rec, selectedId) },
                             onOpenReview = { onOpenReviewById(rec.reviewId) }
                         )
                     }
@@ -359,9 +375,11 @@ fun ActionsScreen(
 private fun CapacityAndWeightsCard(
     weights: PriorityWeights,
     limits: PlanLimits,
+    managerGoal: ManagerGoal,
     dailyPlan: DailyActionPlan,
     onUpdateWeights: (Int, Int) -> Unit,
-    onUpdateLimits: (Int, Int) -> Unit
+    onUpdateLimits: (Int, Int) -> Unit,
+    onUpdateManagerGoal: (ManagerGoal) -> Unit
 ) {
     val timeOptions = listOf(15, 30, 60, 120, 240)
     val budgetOptions = listOf(0, 25, 50, 100, 150, 300)
@@ -451,6 +469,29 @@ private fun CapacityAndWeightsCard(
 
             HorizontalDivider()
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Προτίμηση λύσεων (τροφοδοτεί το μοντέλο k-NN)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ManagerGoal.entries.forEach { goal ->
+                        FilterChip(
+                            selected = managerGoal == goal,
+                            onClick = { onUpdateManagerGoal(goal) },
+                            label = { Text(goal.labelEl) },
+                            modifier = Modifier.testTag("manager_goal_${goal.raw}")
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
             Text(
                 text = "Βάρη Υπολογισμού Προτεραιότητας (Σοβαρότητα × Συχνότητα 30μ)",
                 style = MaterialTheme.typography.titleSmall,
@@ -514,10 +555,15 @@ private fun RecommendationActionCard(
     action: RecommendedAction,
     inDailyPlan: Boolean,
     onConfirmAnalysis: () -> Unit,
-    onApproveAndAssign: () -> Unit,
+    onRejectAction: (String) -> Unit,
+    onRestoreRejected: () -> Unit,
+    onApproveAndAssign: (String?) -> Unit,
     onOpenReview: () -> Unit
 ) {
     val urgencyColor = if (action.severity == 3) SentimentNegative else SentimentNeutral
+    var showAlternatives by rememberSaveable(action.key) { mutableStateOf(false) }
+    var showExplanation by rememberSaveable(action.key) { mutableStateOf(false) }
+    val matchPct = (action.matchProbability * 100.0).roundToInt().coerceIn(0, 100)
 
     Card(
         colors = CardDefaults.cardColors(
@@ -564,6 +610,32 @@ private fun RecommendationActionCard(
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
+                    }
+                    if (action.options.isNotEmpty()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "$matchPct% match",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (action.replacedFirst) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                            shape = CircleShape
+                        ) {
+                            Text(
+                                text = "Προσαρμόστηκε στα όρια",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     if (!inDailyPlan && !action.fitsSingleLimits) {
                         Surface(
@@ -668,6 +740,147 @@ private fun RecommendationActionCard(
                 )
             }
 
+            if (action.options.isNotEmpty()) {
+                val matchNote = if (action.matchVotes > 0) {
+                    "Εκτίμηση έγκρισης k-NN: $matchPct% (${action.matchApprovals}/${action.matchVotes} όμοια περιστατικά) • ${action.managerGoal.labelEl} • Επισκέπτης ${if (action.guestPresent) "παρών" else "έφυγε"}"
+                } else {
+                    "Βασικό ποσοστό κατηγορίας: $matchPct% (χωρίς ψήφους στους K γείτονες)"
+                }
+                Text(
+                    text = matchNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            if (action.options.size > 1 || action.neighbours.isNotEmpty() || action.rejectedActionIds.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (action.options.size > 1) {
+                        TextButton(
+                            onClick = { showAlternatives = !showAlternatives },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showAlternatives) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Εναλλακτικές (${action.options.size - 1})")
+                        }
+                    }
+                    if (action.neighbours.isNotEmpty()) {
+                        TextButton(
+                            onClick = { showExplanation = !showExplanation },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (showExplanation) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Πώς υπολογίστηκε")
+                        }
+                    }
+                    if (action.rejectedActionIds.isNotEmpty()) {
+                        TextButton(
+                            onClick = onRestoreRejected,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier.testTag("restore_rejected_${action.key}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Restore,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Επαναφορά (${action.rejectedActionIds.size})")
+                        }
+                    }
+                }
+            }
+
+            if (showAlternatives && action.options.size > 1) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    action.options.drop(1).forEach { opt ->
+                        val optPct = (opt.probability * 100.0).roundToInt().coerceIn(0, 100)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = opt.title,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "$optPct% match • ${opt.departmentNameEl} • ${opt.effortMinutes} λ. • ${opt.costEuros}€",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { onApproveAndAssign(opt.actionId) },
+                                    enabled = action.isAnalysisConfirmed,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Επιλογή", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showExplanation && action.neighbours.isNotEmpty()) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Κοντινότερα περιστατικά (k-NN, top 5 από ${action.neighbours.size} γείτονες):",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val goalLabels = listOf("γρήγορα", "οικονομικά", "μόνιμα")
+                        action.neighbours.take(5).forEach { n ->
+                            val simPct = ((n.weight * 100.0) / 480.0).roundToInt().coerceIn(0, 100)
+                            val stars = n.profile.getOrElse(1) { 3 }
+                            val rec = n.profile.getOrElse(2) { 1 }
+                            val guest = if (n.profile.getOrElse(6) { 0 } == 1) "παρών" else "έφυγε"
+                            val goalIdx = n.profile.getOrElse(7) { 2 }.coerceIn(0, 2)
+                            val prefix = if (n.own) "Δική σου επιλογή · " else ""
+                            Text(
+                                text = "• $prefix$simPct% όμοιο — $stars★, ×$rec αναφ., επισκέπτης $guest, ${goalLabels[goalIdx]}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
             // Mandatory Human-in-the-Loop Confirmation Banner
             if (!action.isAnalysisConfirmed) {
                 Surface(
@@ -741,7 +954,7 @@ private fun RecommendationActionCard(
                     }
                 } else {
                     Button(
-                        onClick = onApproveAndAssign,
+                        onClick = { onApproveAndAssign(action.actionId) },
                         modifier = Modifier
                             .weight(1f)
                             .height(48.dp)
@@ -757,6 +970,21 @@ private fun RecommendationActionCard(
                             text = stringResource(R.string.approve_assign_button),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (action.options.size >= 2) {
+                    OutlinedButton(
+                        onClick = { onRejectAction(action.actionId) },
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("reject_action_${action.key}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ThumbDown,
+                            contentDescription = "Δεν ταιριάζει",
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -804,12 +1032,12 @@ private fun AssignedTaskCard(
     }
 
     val noteDateFormat = remember { SimpleDateFormat("dd/MM HH:mm", Locale.forLanguageTag("el-GR")) }
-    var showNoteComposer by remember(task.id) { mutableStateOf(false) }
-    var fromDepartment by remember(task.id) { mutableStateOf(task.departmentNameEl) }
-    var toDepartment by remember(task.id) {
+    var showNoteComposer by rememberSaveable(task.id) { mutableStateOf(false) }
+    var fromDepartment by rememberSaveable(task.id) { mutableStateOf(task.departmentNameEl) }
+    var toDepartment by rememberSaveable(task.id) {
         mutableStateOf(if (task.departmentNameEl == "Υποδοχή") "Συντήρηση" else "Υποδοχή")
     }
-    var noteInput by remember(task.id) { mutableStateOf("") }
+    var noteInput by rememberSaveable(task.id) { mutableStateOf("") }
 
     Card(
         colors = CardDefaults.cardColors(
@@ -1027,6 +1255,7 @@ private fun AssignedTaskCard(
                             value = noteInput,
                             onValueChange = { noteInput = it.take(500) },
                             placeholder = { Text("π.χ. Έγινε έλεγχος, αναμένεται ανταλλακτικό…") },
+                            supportingText = { Text("${noteInput.length}/500") },
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier
@@ -1044,7 +1273,7 @@ private fun AssignedTaskCard(
                             enabled = noteInput.isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("submit_note_${task.id}")
                         ) {
                             Icon(
@@ -1053,7 +1282,11 @@ private fun AssignedTaskCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Αποστολή σημείωσης ($fromDepartment → $toDepartment)")
+                            Text(
+                                text = "Αποστολή σημείωσης ($fromDepartment → $toDepartment)",
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }

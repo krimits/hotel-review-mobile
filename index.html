@@ -1230,7 +1230,7 @@
         margin: 18px 0 0;
         padding: 12px 14px;
         border-radius: 16px;
-        background: var(--surface);
+        background: var(--paper);
         border: 1px solid var(--line);
         display: grid;
         gap: 7px;
@@ -1705,7 +1705,6 @@
         color: var(--brand);
       }
       .active-filter-clear {
-        border: 0;
         background: #fff;
         color: var(--brand);
         border-radius: 8px;
@@ -2881,6 +2880,7 @@
           ["horrible", -3],
           ["worst", -3],
           ["disappoint", -2.5],
+          ["unresolved", -2.5],
         ];
         const NEGATORS = new Set([
           "δεν",
@@ -2911,11 +2911,21 @@
           "κρυμμεν",
           "κρυφ",
         ];
+        const POSITIVE_EXTRA_EXCLUSIONS = Object.freeze({
+          καλ: ["καλαμπακ"],
+          οκ: ["οκτω", "οκτα"],
+          τελει: ["τελειωσ", "τελειων", "τελειωμ"],
+          καθαρ: ["καθαριοτητ", "καθαρισμ"],
+        });
+        function isExcludedFromPositiveStem(word, stem) {
+          const list = POSITIVE_EXTRA_EXCLUSIONS[stem];
+          return Boolean(list && list.some((p) => word.startsWith(p)));
+        }
         // «κρύα μπίρα», "cold beer": εδώ το κρύο είναι καλό.
         const COLD_DRINK =
           /^(?:beer|drink|wine|beverage|cocktail|lemonade|μπυρ|μπιρ|κρασ|αναψυκτικ|ποτ(?:ο|α|ων)$)/;
         const NON_FUNCTIONAL =
-          /(?:δεν λειτουργ|δεν δουλευ|not\s+work|stopped working|no hot water|χωρισ ζεστο νερο|κρυο νερο|cold water)/;
+          /(?:δεν λειτουργ|δεν δουλευ|not\s+work|stopped working|no hot water|χωρισ ζεστο νερο|τελειωσ(?:ε|αν)\s+το\s+ζεστο\s+νερο|ran out of hot water|κρυο νερο|cold water)/;
         const URGENT =
           /(?:μουχλ|μοχλ|filthy|mold|κατσαριδ|κοριοι|κοριουσ|cockroach|bed ?bug|ζεστο νερο|κρυο νερο|hot water|cold water|κλιματισ|air condition|aircon|(?:^|[^a-z])ac(?![a-z])|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|δεν δουλευ|not\s+work|stopped working)/;
         function isExcludedFromStem(word, stem) {
@@ -2955,11 +2965,22 @@
                 NEG.find(
                   ([stem]) =>
                     word.startsWith(stem) && !isExcludedFromStem(word, stem),
-                ) || POS.find(([stem]) => word.startsWith(stem));
+                ) ||
+                POS.find(
+                  ([stem]) =>
+                    word.startsWith(stem) &&
+                    !isExcludedFromPositiveStem(word, stem),
+                );
             if (!entry) continue;
             if (
               (entry[0] === "cold" || entry[0] === "κρυ") &&
               COLD_DRINK.test(words[i + 1] || "")
+            )
+              continue;
+            if (
+              entry[0] === "ζεστ" &&
+              words[i + 1]?.startsWith("νερ") &&
+              words.slice(Math.max(0, i - 3), i).some((w) => w.startsWith("τελειωσ"))
             )
               continue;
             const previous = words.slice(Math.max(0, i - 3), i);
@@ -2990,10 +3011,12 @@
             clauses = [];
           for (const sentence of sentences) {
             const start = clauses.length;
-            const safeSentence = sentence.replace(
-              /(^|\s)(ό|ο),τι(?=\s|$|[.!?;])/gi,
-              "$1$2\u0000τι",
-            );
+            const safeSentence = sentence
+              .replace(
+                /(^|\s)(ό|ο),τι(?=\s|$|[.!?;])/gi,
+                "$1$2\u0000τι",
+              )
+              .replace(/(\d),(\d)/g, "$1\u0000$2");
             const chunks = safeSentence
               .split(/,|\s+(?:αλλά|αλλα|όμως|ομως|και|but|however|and)\s+/i)
               .map((s) => s.replace(/\u0000/g, ",").trim())
@@ -3007,10 +3030,10 @@
                   t,
                 );
               const resolved =
-                /(?:διορθωθηκε|επισκευαστηκε|αποκατασταθηκε|λυθηκε|το εφτιαξαν|resolved|was fixed|was repaired)/.test(
+                /(?:διορθωθηκε|επισκευαστηκε|αποκατασταθηκε|λυθηκε|το εφτιαξαν|\bresolved\b|was fixed|was repaired)/.test(
                   t,
                 ) &&
-                !/(?:δεν|not|χωρισ).{0,18}(?:διορθω|επισκευ|λυθη|fixed|resolved)/.test(
+                !/(?:\bunresolved\b|(?:δεν|not|never|χωρισ).{0,24}(?:διορθω|επισκευ|αποκατασταθ|εφτιαξ|λυθη|fixed|repaired|resolved))/.test(
                   t,
                 );
               const clause = {
@@ -3643,10 +3666,11 @@
           const guestFirst = String(review.guest || "").split(/\s+/)[0] || "";
 
           if (lang === "en") {
+            const enGuest = /[A-Za-z]/.test(guestFirst) ? guestFirst : "";
             const greeting =
               toneMode === "formal"
-                ? `Dear ${guestFirst || "Guest"}, thank you for reviewing ${hotelTitle}. `
-                : `Hi ${guestFirst || "there"}, thank you so much for sharing your experience at ${hotelTitle}! `;
+                ? `Dear ${enGuest || "Guest"}, thank you for reviewing ${hotelTitle}. `
+                : `Hi ${enGuest || "there"}, thank you so much for sharing your experience at ${hotelTitle}! `;
             const body = analysis.pending.length
               ? toneMode === "formal"
                 ? "We sincerely apologize for the inconvenience reported. Your feedback has been forwarded to the responsible department for immediate inspection and corrective action."
@@ -3958,6 +3982,17 @@
             )
           );
         }
+        function isValidIsoDate(s) {
+          if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s))
+            return false;
+          const [y, m, d] = s.split("-").map(Number);
+          const dt = new Date(Date.UTC(y, m - 1, d));
+          return (
+            dt.getUTCFullYear() === y &&
+            dt.getUTCMonth() === m - 1 &&
+            dt.getUTCDate() === d
+          );
+        }
         function validStoredState(value) {
           if (
             !value ||
@@ -3996,7 +4031,7 @@
                 Number.isFinite(r.stars) &&
                 r.stars >= 1 &&
                 r.stars <= 5 &&
-                /^\d{4}-\d{2}-\d{2}$/.test(r.date) &&
+                isValidIsoDate(r.date) &&
                 (r.source === undefined || Object.hasOwn(SOURCES, r.source)) &&
                 (r.guestPresent === undefined ||
                   typeof r.guestPresent === "boolean"),
@@ -4073,7 +4108,7 @@
                 (k) =>
                   value.profile[k] === undefined ||
                   (typeof value.profile[k] === "string" &&
-                    value.profile[k].length <= 100),
+                    value.profile[k].length <= 80),
               ) ||
               (value.profile.replyTone !== undefined &&
                 !["warm", "formal"].includes(value.profile.replyTone)) ||
@@ -4676,7 +4711,7 @@
             .join(" | ");
           const lines = [
             `ΑΝΑΦΟΡΑ ΑΠΟΔΟΣΗΣ HOSTPULSE — ${meta.propertyLabel}`,
-            `Όμιλος: ${meta.groupName || DEFAULT_PROFILE.groupName} | Υπεύθυνος/η: ${meta.managerName || DEFAULT_PROFILE.managerName}`,
+            `Όμιλος: ${meta.groupName || DEFAULT_PROFILE.groupName} | Υπεύθυνος/η: ${meta.managerName || DEFAULT_PROFILE.managerName} (${meta.roleTitle || DEFAULT_PROFILE.roleTitle})`,
             `Περίοδος: ${meta.periodLabel} | Πηγή: ${meta.sourceLabel} | Ημερομηνία: ${meta.generatedDate}${filterExtras ? " | " + filterExtras : ""}`,
             "",
             "ΒΑΣΙΚΟΙ ΔΕΙΚΤΕΣ (KPIs):",
@@ -4723,7 +4758,22 @@
               { v: "Πηγή κριτικών", s: 3 },
               { v: meta.sourceLabel },
               {
-                v: `${meta.groupName || DEFAULT_PROFILE.groupName} · ${meta.onlyPending ? "Μόνο εκκρεμή" : "Όλες οι καταστάσεις"}`,
+                v: sanitizeCellText(
+                  `${meta.groupName || DEFAULT_PROFILE.groupName} · ${meta.onlyPending ? "Μόνο εκκρεμή" : "Όλες οι καταστάσεις"}`,
+                ),
+              },
+            ],
+            [
+              { v: "Υπεύθυνος / Ρόλος", s: 3 },
+              {
+                v: sanitizeCellText(
+                  meta.managerName || DEFAULT_PROFILE.managerName,
+                ),
+              },
+              {
+                v: sanitizeCellText(
+                  meta.roleTitle || DEFAULT_PROFILE.roleTitle,
+                ),
               },
             ],
             [],
@@ -5044,7 +5094,7 @@
             meta.onlyPending ? "Μόνο εκκρεμή" : "",
           ].filter(Boolean);
           return (
-            `<div class="print-block"><div class="report-doc-head"><div class="eyebrow">ΑΝΑΦΟΡΑ ΑΠΟΔΟΣΗΣ & ΚΡΙΤΙΚΩΝ · ${esc((meta.groupName || DEFAULT_PROFILE.groupName).toUpperCase())}</div><h3>${esc(meta.propertyLabel)}</h3><p>Περίοδος: ${esc(meta.periodLabel)} · Πηγή: ${esc(meta.sourceLabel)} · Ημερομηνία σεναρίου: ${esc(meta.generatedDate)}${extraFilterParts.length ? " · " + esc(extraFilterParts.join(" · ")) : ""} · Υπεύθυνος/η: ${esc(meta.managerName || DEFAULT_PROFILE.managerName)}</p></div>` +
+            `<div class="print-block"><div class="report-doc-head"><div class="eyebrow">ΑΝΑΦΟΡΑ ΑΠΟΔΟΣΗΣ & ΚΡΙΤΙΚΩΝ · ${esc((meta.groupName || DEFAULT_PROFILE.groupName).toUpperCase())}</div><h3>${esc(meta.propertyLabel)}</h3><p>Περίοδος: ${esc(meta.periodLabel)} · Πηγή: ${esc(meta.sourceLabel)} · Ημερομηνία σεναρίου: ${esc(meta.generatedDate)}${extraFilterParts.length ? " · " + esc(extraFilterParts.join(" · ")) : ""} · Υπεύθυνος/η: ${esc(meta.managerName || DEFAULT_PROFILE.managerName)} (${esc(meta.roleTitle || DEFAULT_PROFILE.roleTitle)})</p></div>` +
             `<div class="report-kpi-grid"><div class="report-kpi"><span>Μέση βαθμολογία</span><strong>${avg}</strong></div><div class="report-kpi"><span>Σύνολο κριτικών</span><strong>${kpis.total}</strong></div><div class="report-kpi"><span>Θετικό συναίσθημα</span><strong class="green">${kpis.positivePercent}%</strong></div><div class="report-kpi"><span>Υψηλή προτεραιότητα</span><strong class="${kpis.urgentCount ? "red" : "green"}">${kpis.urgentCount}</strong></div></div>` +
             `<div class="report-bar" role="img" aria-label="Κατανομή συναισθήματος"><span class="seg-pos" style="width:${kpis.positivePercent}%"></span><span class="seg-neu" style="width:${kpis.neutralPercent}%"></span><span class="seg-neg" style="width:${kpis.negativePercent}%"></span></div>` +
             `<p class="hint" style="margin-top:4px">Θετικές: ${kpis.positiveCount} (${kpis.positivePercent}%) · Αρνητικές: ${kpis.negativeCount} (${kpis.negativePercent}%) · Λοιπές: ${kpis.neutralCount} (${kpis.neutralPercent}%) · Χωρίς απάντηση: ${kpis.unansweredCount} · Εργασίες: ${kpis.openTasks} ανοικτές / ${kpis.doneTasks} ολοκληρωμένες</p>` +
@@ -6079,8 +6129,12 @@
           );
         }
         function legacyProfile() {
-          const stats = portfolioStats(data),
-            cities = new Set(PROPS.map((p) => p.loc)).size,
+          const stats = portfolioStats(data, ui.property),
+            scopedCount = ui.property === "all" ? PROPS.length : 1,
+            cities =
+              ui.property === "all"
+                ? new Set(PROPS.map((p) => p.loc)).size
+                : 1,
             prof = normalizeProfile(data.profile),
             initials = profileInitials(prof),
             rules = normalizeAlertRules(data.alertRules),
@@ -6098,7 +6152,7 @@
               "Προφίλ & ρυθμίσεις",
               "Εξατομίκευσε τα στοιχεία της επιχείρησης και τις ενεργές ειδοποιήσεις.",
             ) +
-            `<section class="profile-hero-card" aria-label="Στοιχεία υπευθύνου"><div class="profile-hero-top"><div class="avatar" aria-hidden="true">${e(initials)}</div><div><h2>${e(prof.managerName)}</h2><p class="profile-hero-sub">${e(prof.roleTitle)} · ${e(prof.groupName)}</p></div></div><div class="profile-kpis"><div class="profile-kpi"><span>Καταλύματα</span><strong>${PROPS.length} (${cities} περιοχές)</strong></div><div class="profile-kpi"><span>Απαντήσεις</span><strong>${repliedPct}% (${stats.total - stats.pendingReplies}/${stats.total})</strong></div><div class="profile-kpi"><span>Ενεργά alerts</span><strong>${activeAlerts.length}</strong></div></div></section>` +
+            `<section class="profile-hero-card" aria-label="Στοιχεία υπευθύνου"><div class="profile-hero-top"><div class="avatar" aria-hidden="true">${e(initials)}</div><div><h2>${e(prof.managerName)}</h2><p class="profile-hero-sub">${e(prof.roleTitle)} · ${e(prof.groupName)}</p></div></div><div class="profile-kpis"><div class="profile-kpi"><span>Καταλύματα</span><strong>${scopedCount} (${cities} ${cities === 1 ? "περιοχή" : "περιοχές"})</strong></div><div class="profile-kpi"><span>Απαντήσεις</span><strong>${repliedPct}% (${stats.total - stats.pendingReplies}/${stats.total})</strong></div><div class="profile-kpi"><span>Ενεργά alerts</span><strong>${activeAlerts.length}</strong></div></div></section>` +
             `<div class="card"><h2 class="small-title">Εξατομίκευση επιχείρησης & υπογραφής</h2><p class="body-text">Τα στοιχεία εμφανίζονται στο προφίλ, στις αναφορές PDF/Excel και στην υπογραφή των προσχεδίων απαντήσεων (Ελληνικά &amp; English).</p><form id="profile-form" class="profile-form-grid"><div><label class="field-label" for="profile-manager">Ονοματεπώνυμο υπευθύνου</label><input class="profile-input" id="profile-manager" name="managerName" type="text" maxlength="80" value="${e(prof.managerName)}" required></div><div><label class="field-label" for="profile-role">Ρόλος / θέση</label><input class="profile-input" id="profile-role" name="roleTitle" type="text" maxlength="80" value="${e(prof.roleTitle)}" required></div><div><label class="field-label" for="profile-group">Επωνυμία ξενοδοχείου / ομίλου</label><input class="profile-input" id="profile-group" name="groupName" type="text" maxlength="80" value="${e(prof.groupName)}" required></div><div><label class="field-label" for="profile-tone">Προεπιλεγμένο ύφος απαντήσεων</label><select class="select" id="profile-tone" name="replyTone"><option value="warm"${prof.replyTone === "warm" ? " selected" : ""}>Ζεστό &amp; φιλόξενο</option><option value="formal"${prof.replyTone === "formal" ? " selected" : ""}>Επίσημο &amp; εταιρικό</option></select></div><div><label class="field-label" for="profile-goal">Τι προτιμάς στις λύσεις;</label><select class="select" id="profile-goal" name="managerGoal">${Object.entries(
               MANAGER_GOALS,
             )
@@ -6824,6 +6878,19 @@
           }
           toast(`Κατέβηκε το αρχείο ${filename} (3 φύλλα Excel).`);
         }
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+          window.addEventListener("beforeprint", () => {
+            const root = $("print-report-root");
+            if (root && !root.innerHTML.trim()) {
+              root.innerHTML = buildPrintableReportHTML(currentReport());
+              root.setAttribute("aria-hidden", "false");
+            }
+          });
+          window.addEventListener("afterprint", () => {
+            const root = $("print-report-root");
+            if (root) root.setAttribute("aria-hidden", "true");
+          });
+        }
         function exportPdfReport() {
           const report = currentReport();
           if (!report.kpis.total) return;
@@ -7279,6 +7346,24 @@
             ui.replyLang = null;
             ui.replyTone = null;
             ui.property = "all";
+            ui.weights = { ...DEFAULT_PLAN_SETTINGS.weights };
+            ui.limits = { ...DEFAULT_PLAN_SETTINGS.limits };
+            ui.alertFilter = "all";
+            ui.insightDays = 60;
+            ui.insightSource = "all";
+            ui.taskTab = "recs";
+            ui.taskStatus = "all";
+            ui.openNoteTaskId = null;
+            ui.report = {
+              days: 60,
+              source: "all",
+              sentiment: "all",
+              onlyPending: false,
+              includeActions: true,
+              previewTab: "pdf",
+              excelSheet: 0,
+              showSummaryText: false,
+            };
             resetFilters();
             $("property-select").value = "all";
             $("detail-dialog").close();

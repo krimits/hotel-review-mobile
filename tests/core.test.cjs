@@ -507,3 +507,56 @@ test("data saved by the previous version still loads", () => {
   bad.decisions = [{ key: "1:clean", category: "clean", profile: [1], votes: {} }];
   assert.equal(core.validStoredState(bad), false);
 });
+
+test("step 4 web regressions: groupName formula guard, unresolved, Greek stems, decimal comma, iso date, roleTitle, EN greeting", () => {
+  // 1. unresolved must never match resolved
+  const unres = core.analyze("The WiFi issue is unresolved.");
+  assert.equal(unres.triage, "real_pending");
+  assert.equal(unres.pending.length, 1);
+  assert.equal(unres.pending[0].resolved, false);
+
+  const notRepaired = core.analyze("Ο κλιματισμός ήταν χαλασμένος, αλλά δεν αποκαταστάθηκε.");
+  assert.equal(notRepaired.triage, "real_pending");
+
+  // 2. Greek positive stem false positives («Καλαμπάκα», «οκτώ», «Τελείωσε», «καθαριότητα»)
+  assert.equal(core.analyze("Καλαμπάκα.").signalCount, 0);
+  assert.equal(core.analyze("οκτώ").signalCount, 0);
+  const ranOut = core.analyze("Τελείωσε το ζεστό νερό.");
+  assert.ok(ranOut.pending.length >= 1);
+  assert.equal(ranOut.aspects.find((a) => a.key === "maintenance")?.sentiment, "negative");
+  const badClean = core.analyze("Απαράδεκτη καθαριότητα.");
+  assert.equal(badClean.aspects.find((a) => a.key === "clean")?.sentiment, "negative");
+
+  // 3. Decimal comma stays intact
+  const dec = core.analyze("Room rating 3,5 was poor.");
+  assert.ok(dec.pending.length === 1 && dec.pending[0].quote.includes("3,5"));
+
+  // 4. Calendar date validation & profile <= 80 chars
+  const badDate = clone(core.seedState());
+  badDate.reviews[0].date = "2026-99-99";
+  assert.equal(core.validStoredState(badDate), false);
+  const badProf = clone(core.seedState());
+  badProf.profile = { managerName: "A".repeat(81), roleTitle: "Mgr", groupName: "Grp", replyTone: "warm", managerGoal: "lasting" };
+  assert.equal(core.validStoredState(badProf), false);
+
+  // 5. groupName formula injection is escaped in Sheet 1, and managerName + roleTitle appear in reports
+  const data = core.seedState();
+  data.profile = core.normalizeProfile({
+    managerName: "Μαρία Κ.",
+    roleTitle: "Operations Lead",
+    groupName: "=CMD|calc!A0",
+    replyTone: "warm",
+  });
+  const report = core.buildReportData(data, { property: "all", days: 60, source: "all", sentiment: "all" });
+  const sheets = core.buildXlsxSheets(report);
+  assert.ok(String(sheets[0].rows[2][2].v).startsWith("'=CMD|"), sheets[0].rows[2][2].v);
+  const flatSheet1 = sheets[0].rows.flat().map((c) => c.v).join(" ");
+  assert.match(flatSheet1, /Μαρία Κ\./);
+  assert.match(flatSheet1, /Operations Lead/);
+  assert.match(core.buildPrintableReportHTML(report), /Operations Lead/);
+  assert.match(core.buildReportSummaryText(report), /Operations Lead/);
+
+  // 6. English reply draft avoids inserting Greek first name into "Dear ..."
+  const enDraft = core.draftReplyText(data.reviews[0], { lang: "en", tone: "formal", profile: data.profile });
+  assert.match(enDraft, /^Dear Guest,/);
+});

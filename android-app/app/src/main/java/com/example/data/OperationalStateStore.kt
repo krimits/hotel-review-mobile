@@ -8,6 +8,8 @@ import com.example.model.AlertRulesConfig
 import com.example.model.AssignedActionTask
 import com.example.model.HotelProperty
 import com.example.model.HotelReview
+import com.example.model.ManagerDecision
+import com.example.model.ManagerGoal
 import com.example.model.PlanLimits
 import com.example.model.PriorityWeights
 import com.example.model.TaskDepartmentNote
@@ -17,6 +19,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 data class OperationalSnapshot(
     val reviewPropertyMap: Map<String, String> = emptyMap(),
+    val guestPresentMap: Map<String, Boolean> = emptyMap(),
+    val managerGoal: ManagerGoal = ManagerGoal.LASTING,
+    val decisions: List<ManagerDecision> = emptyList(),
     val checkedReviewIds: Set<String> = emptySet(),
     val assignedTasks: List<AssignedActionTask> = emptyList(),
     val weights: PriorityWeights = PriorityWeights(),
@@ -44,37 +49,62 @@ class OperationalStateStore(
         Context.MODE_PRIVATE
     )
 
+    private val writeLock = Any()
+
+    @Volatile
+    private var lastLoadHadCorruptData: Boolean = false
+
+    fun consumeCorruptDataWarning(): Boolean {
+        val had = lastLoadHadCorruptData
+        lastLoadHadCorruptData = false
+        return had
+    }
+
     fun stageSnapshot(snapshot: OperationalSnapshot) {
-        stagedSnapshots[prefName] = snapshot
+        synchronized(writeLock) {
+            stagedSnapshots[prefName] = snapshot
+        }
     }
 
     fun flushStaged(snapshot: OperationalSnapshot) {
-        val encoded = encodeSnapshot(snapshot)
-        prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
-        stagedSnapshots.remove(prefName, snapshot)
+        synchronized(writeLock) {
+            // Only flush if a newer snapshot hasn't already superseded this one.
+            val current = stagedSnapshots[prefName]
+            if (current != null && current !== snapshot) return
+            val encoded = encodeSnapshot(snapshot)
+            prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
+            stagedSnapshots.remove(prefName, snapshot)
+        }
     }
 
     fun load(): OperationalSnapshot {
-        stagedSnapshots.remove(prefName)?.let { pending ->
-            val encoded = encodeSnapshot(pending)
-            prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
-        }
-        val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return OperationalSnapshot()
-        return runCatching { decodeSnapshot(raw) }.getOrElse { error ->
-            Log.w(STORE_TAG, "Failed to decode operational snapshot for $prefName; using defaults", error)
-            OperationalSnapshot()
+        synchronized(writeLock) {
+            stagedSnapshots.remove(prefName)?.let { pending ->
+                val encoded = encodeSnapshot(pending)
+                prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
+            }
+            val raw = prefs.getString(KEY_SNAPSHOT, null) ?: return OperationalSnapshot()
+            return runCatching { decodeSnapshot(raw) }.getOrElse { error ->
+                lastLoadHadCorruptData = true
+                Log.w(STORE_TAG, "Failed to decode operational snapshot for $prefName; using defaults", error)
+                OperationalSnapshot()
+            }
         }
     }
 
     fun save(snapshot: OperationalSnapshot) {
-        stagedSnapshots.remove(prefName)
-        val encoded = encodeSnapshot(snapshot)
-        prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
+        synchronized(writeLock) {
+            stagedSnapshots.remove(prefName)
+            val encoded = encodeSnapshot(snapshot)
+            prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
+        }
     }
 
     fun clear() {
-        stagedSnapshots.remove(prefName)
-        prefs.edit().remove(KEY_SNAPSHOT).apply()
+        synchronized(writeLock) {
+            stagedSnapshots.remove(prefName)
+            prefs.edit().remove(KEY_SNAPSHOT).apply()
+        }
     }
 
     fun hasSeenWelcomeGuide(): Boolean = prefs.getBoolean(KEY_WELCOME_SEEN, false)
@@ -89,6 +119,26 @@ class OperationalStateStore(
         val propObj = JSONObject()
         s.reviewPropertyMap.forEach { (reviewId, propId) -> propObj.put(reviewId, propId) }
         root.put("reviewPropertyMap", propObj)
+
+        val guestObj = JSONObject()
+        s.guestPresentMap.forEach { (reviewId, present) -> guestObj.put(reviewId, present) }
+        root.put("guestPresentMap", guestObj)
+        root.put("managerGoal", s.managerGoal.raw)
+
+        val decisionsArr = JSONArray()
+        s.decisions.forEach { d ->
+            decisionsArr.put(
+                JSONObject().apply {
+                    put("key", d.key)
+                    put("category", d.category)
+                    put("profile", JSONArray(d.profile))
+                    val votesObj = JSONObject()
+                    d.votes.forEach { (actionId, vote) -> votesObj.put(actionId, vote) }
+                    put("votes", votesObj)
+                }
+            )
+        }
+        root.put("decisions", decisionsArr)
 
         val checkedArr = JSONArray()
         s.checkedReviewIds.forEach { checkedArr.put(it) }
@@ -191,6 +241,50 @@ class OperationalStateStore(
                 val k = keys.next()
                 val v = obj.optString(k, "p1")
                 if (HotelProperty.byId(v) != null) propMap[k] = v
+            }
+        }
+
+        val guestPresentMap = mutableMapOf<String, Boolean>()
+        root.optJSONObject("guestPresentMap")?.let { obj ->
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                guestPresentMap[k] = obj.optBoolean(k, false)
+            }
+        }
+        val managerGoal = ManagerGoal.fromRaw(root.optString("managerGoal", ManagerGoal.LASTING.raw))
+
+        val decisions = mutableListOf<ManagerDecision>()
+        root.optJSONArray("decisions")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val dObj = arr.optJSONObject(i) ?: continue
+                val key = dObj.optString("key").trim()
+                val category = dObj.optString("category").trim()
+                if (key.isEmpty() || category.isEmpty()) continue
+                val profArr = dObj.optJSONArray("profile") ?: continue
+                val profile = buildList {
+                    for (j in 0 until profArr.length()) add(profArr.optInt(j, 0))
+                }
+                if (profile.size != 8) continue
+                val votesObj = dObj.optJSONObject("votes") ?: continue
+                val votes = buildMap {
+                    val vKeys = votesObj.keys()
+                    while (vKeys.hasNext()) {
+                        val actionId = vKeys.next()
+                        val vote = votesObj.optInt(actionId, -1)
+                        if (vote == 0 || vote == 1) put(actionId, vote)
+                    }
+                }
+                if (votes.isNotEmpty()) {
+                    decisions.add(
+                        ManagerDecision(
+                            key = key,
+                            category = category,
+                            profile = profile,
+                            votes = votes
+                        )
+                    )
+                }
             }
         }
 
@@ -312,6 +406,9 @@ class OperationalStateStore(
 
         return OperationalSnapshot(
             reviewPropertyMap = propMap,
+            guestPresentMap = guestPresentMap,
+            managerGoal = managerGoal,
+            decisions = decisions.takeLast(500),
             checkedReviewIds = checked,
             assignedTasks = tasks,
             weights = PriorityWeights(
