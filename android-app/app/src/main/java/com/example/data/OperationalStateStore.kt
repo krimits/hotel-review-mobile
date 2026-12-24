@@ -68,9 +68,9 @@ class OperationalStateStore(
 
     fun flushStaged(snapshot: OperationalSnapshot) {
         synchronized(writeLock) {
-            // Only flush if a newer snapshot hasn't already superseded this one.
+            // Only flush if this exact snapshot is still the latest staged one.
             val current = stagedSnapshots[prefName]
-            if (current != null && current !== snapshot) return
+            if (current !== snapshot) return
             val encoded = encodeSnapshot(snapshot)
             prefs.edit().putString(KEY_SNAPSHOT, encoded).apply()
             stagedSnapshots.remove(prefName, snapshot)

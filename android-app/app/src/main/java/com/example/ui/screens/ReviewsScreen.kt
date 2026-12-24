@@ -1486,6 +1486,7 @@ private fun ReviewDetailSheet(
             confirmButton = {
                 Button(onClick = {
                     pendingRegenFormal = null
+                    editableReply = review.suggestedReply
                     hasDirtyReply = false
                     onRegenerateReply(formal)
                 }) {

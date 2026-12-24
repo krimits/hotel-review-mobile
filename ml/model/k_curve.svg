@@ -7,11 +7,11 @@
 <line x1="56" x2="616" y1="129.6" y2="129.6" stroke="#e1e0d9"/><text x="48" y="133.6" font-family="system-ui,sans-serif" font-size="12" text-anchor="end" fill="#898781">75%</text>
 <line x1="56" x2="616" y1="88.8" y2="88.8" stroke="#e1e0d9"/><text x="48" y="92.8" font-family="system-ui,sans-serif" font-size="12" text-anchor="end" fill="#898781">80%</text>
 <line x1="56" x2="616" y1="48.0" y2="48.0" stroke="#e1e0d9"/><text x="48" y="52.0" font-family="system-ui,sans-serif" font-size="12" text-anchor="end" fill="#898781">85%</text>
-<polyline points="56.0,247.9 136.0,229.6 216.0,180.6 296.0,160.2 376.0,160.2 456.0,154.1 536.0,168.4 616.0,172.4" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round"/>
-<circle cx="56.0" cy="247.9" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="56.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=1</text>
-<circle cx="136.0" cy="229.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="136.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=3</text>
-<circle cx="216.0" cy="180.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="216.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=5</text>
-<circle cx="296.0" cy="160.2" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="296.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=10</text>
+<polyline points="56.0,231.6 136.0,201.0 216.0,168.4 296.0,158.2 376.0,160.2 456.0,154.1 536.0,168.4 616.0,172.4" fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round"/>
+<circle cx="56.0" cy="231.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="56.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=1</text>
+<circle cx="136.0" cy="201.0" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="136.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=3</text>
+<circle cx="216.0" cy="168.4" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="216.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=5</text>
+<circle cx="296.0" cy="158.2" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="296.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=10</text>
 <circle cx="376.0" cy="160.2" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="376.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=15</text>
 <circle cx="456.0" cy="154.1" r="6" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="456.0" y="272" font-family="system-ui,sans-serif" font-size="12" text-anchor="middle" fill="#52514e">K=25</text>
 <text x="456.0" y="142.1" font-family="system-ui,sans-serif" font-size="12" font-weight="600" text-anchor="middle" fill="#0b0b0b">72.0%</text>

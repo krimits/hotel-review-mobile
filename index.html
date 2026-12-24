@@ -6881,7 +6881,7 @@
         if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
           window.addEventListener("beforeprint", () => {
             const root = $("print-report-root");
-            if (root && !root.innerHTML.trim()) {
+            if (root) {
               root.innerHTML = buildPrintableReportHTML(currentReport());
               root.setAttribute("aria-hidden", "false");
             }
@@ -7346,20 +7346,20 @@
             ui.replyLang = null;
             ui.replyTone = null;
             ui.property = "all";
-            ui.weights = { ...DEFAULT_PLAN_SETTINGS.weights };
-            ui.limits = { ...DEFAULT_PLAN_SETTINGS.limits };
             ui.alertFilter = "all";
-            ui.insightDays = 60;
+            ui.insightDays = 30;
             ui.insightSource = "all";
-            ui.taskTab = "recs";
-            ui.taskStatus = "all";
+            ui.taskTab = "suggested";
+            ui.taskStatus = "active";
             ui.openNoteTaskId = null;
             ui.report = {
-              days: 60,
+              open: false,
+              property: "all",
+              days: "all",
               source: "all",
               sentiment: "all",
               onlyPending: false,
-              includeActions: true,
+              includeRecs: true,
               previewTab: "pdf",
               excelSheet: 0,
               showSummaryText: false,

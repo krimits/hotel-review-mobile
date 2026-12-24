@@ -41,12 +41,16 @@ def auc(scores, labels):
     return float((ranks[pos].sum() - n1 * (n1 + 1) / 2) / (n1 * n0))
 
 
-def evaluate(scorer, cases):
+def evaluate(scorer, cases, ranker=None):
     """Κατατάσσει μόνο τις 5 ενέργειες με γνωστή απόφαση. Επιστρέφει ανά περιστατικό p@1, p@3, σκορ, labels."""
     p1, p3, scores, labels = [], [], [], []
     for i, case in enumerate(cases):
         s = scorer(i, case)
-        shown = sorted(case[2], key=lambda a: -s[a])
+        if ranker is None:
+            shown = sorted(case[2], key=lambda a: -s[a])
+        else:
+            ranked = ranker(i, case)
+            shown = [a for a in ranked if a in case[2]]
         hits = [case[2][a] for a in shown]
         p1.append(hits[0]); p3.append(np.mean(hits[:3]))
         scores.append([s[a] for a in shown]); labels.append(hits)
@@ -58,6 +62,13 @@ def model_scorer(model):
         # Ενέργειες χωρίς ψήφους μπαίνουν τελευταίες, όπως και στη recommend().
         return {a: p if n else p - 1 for a, p, n in model.scores(case[0], case[1])}
     return scorer
+
+
+def model_ranker(model):
+    def ranker(_, case):
+        # Χρησιμοποιούμε την πλήρη κατάταξη του recommend() (ισοβαθμίες: ψήφοι → σειρά καταλόγου).
+        return [a for a, _, _ in model.recommend(case[0], case[1], top=len(model.actions[case[0]]))]
+    return ranker
 
 
 def interval(fn, n):
@@ -130,13 +141,14 @@ def main():
 
     curve = []
     for k in KS:
-        p1, p3, s, y = evaluate(model_scorer(KnnRecommender(k, actions).fit(train)), val)
+        val_model = KnnRecommender(k, actions).fit(train)
+        p1, p3, s, y = evaluate(model_scorer(val_model), val, ranker=model_ranker(val_model))
         curve.append((k, float(p1.mean()), float(p3.mean()), auc(s.ravel(), y.ravel())))
     best = max(curve, key=lambda r: (r[1], r[3]))[0]
 
     final_cases = train + val
     model = KnnRecommender(best, actions).fit(final_cases)
-    knn = evaluate(model_scorer(model), test)
+    knn = evaluate(model_scorer(model), test, ranker=model_ranker(model))
     popular = evaluate(lambda _, c: dict(zip(actions[c[0]], model.memory[c[0]][2])), test)
 
     # Τυχαία επιλογή: η αναμενόμενη τιμή είναι το ποσοστό right κάθε περιστατικού.

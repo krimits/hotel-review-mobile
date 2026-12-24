@@ -753,12 +753,15 @@ private fun RecommendationActionCard(
                 )
             }
 
-            if (action.options.size > 1 || action.neighbours.isNotEmpty() || action.rejectedActionIds.isNotEmpty()) {
+            val alternatives = remember(action.options, action.actionId) {
+                action.options.filterNot { it.actionId == action.actionId }
+            }
+            if (alternatives.isNotEmpty() || action.neighbours.isNotEmpty() || action.rejectedActionIds.isNotEmpty()) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (action.options.size > 1) {
+                    if (alternatives.isNotEmpty()) {
                         TextButton(
                             onClick = { showAlternatives = !showAlternatives },
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
@@ -769,7 +772,7 @@ private fun RecommendationActionCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Εναλλακτικές (${action.options.size - 1})")
+                            Text("Εναλλακτικές (${alternatives.size})")
                         }
                     }
                     if (action.neighbours.isNotEmpty()) {
@@ -804,12 +807,12 @@ private fun RecommendationActionCard(
                 }
             }
 
-            if (showAlternatives && action.options.size > 1) {
+            if (showAlternatives && alternatives.isNotEmpty()) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    action.options.drop(1).forEach { opt ->
+                    alternatives.forEach { opt ->
                         val optPct = (opt.probability * 100.0).roundToInt().coerceIn(0, 100)
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
