@@ -1,0 +1,432 @@
+{
+ "categories": [
+  "clean",
+  "maintenance",
+  "staff",
+  "food",
+  "noise",
+  "room",
+  "value",
+  "location",
+  "amenities"
+ ],
+ "defaults": {
+  "clean": "clean_inspect",
+  "maintenance": "fix_equipment",
+  "staff": "staff_incident",
+  "food": "food_check",
+  "noise": "noise_check",
+  "room": "room_inspect",
+  "value": "value_review",
+  "location": "location_info",
+  "amenities": "amenities_check"
+ },
+ "actions": [
+  {
+   "id": "clean_inspect",
+   "title": "Έλεγξε την καθαριότητα του χώρου και των λευκών ειδών",
+   "department": "Καθαριότητα",
+   "minutes": 35,
+   "cost": 15,
+   "categories": [
+    "clean"
+   ]
+  },
+  {
+   "id": "deep_clean",
+   "title": "Κάνε βαθύ καθαρισμό και απολύμανση του δωματίου",
+   "department": "Καθαριότητα",
+   "minutes": 90,
+   "cost": 45,
+   "categories": [
+    "clean"
+   ]
+  },
+  {
+   "id": "replace_linen",
+   "title": "Άλλαξε πετσέτες, σεντόνια και είδη μπάνιου",
+   "department": "Καθαριότητα",
+   "minutes": 20,
+   "cost": 30,
+   "categories": [
+    "clean"
+   ]
+  },
+  {
+   "id": "fix_equipment",
+   "title": "Έλεγξε και αποκατάστησε τον εξοπλισμό που αναφέρεται",
+   "department": "Συντήρηση",
+   "minutes": 45,
+   "cost": 40,
+   "categories": [
+    "maintenance"
+   ],
+   "variants": [
+    {
+     "pattern": "κλιματισ|air condition|aircon|\\bac\\b",
+     "title": "Έλεγξε τη λειτουργία του κλιματισμού και ενημέρωσε τον επισκέπτη"
+    },
+    {
+     "pattern": "wifi|wi-fi",
+     "title": "Έλεγξε τη σύνδεση WiFi και επιβεβαίωσε ότι αποκαταστάθηκε"
+    },
+    {
+     "pattern": "ζεστο νερο|κρυο νερο|hot water|cold water",
+     "title": "Έλεγξε την παροχή ζεστού νερού και αποκατάστησε τη βλάβη"
+    }
+   ]
+  },
+  {
+   "id": "loan_equipment",
+   "title": "Δώσε προσωρινό εξοπλισμό μέχρι να γίνει η επισκευή",
+   "department": "Συντήρηση",
+   "minutes": 15,
+   "cost": 20,
+   "categories": [
+    "maintenance"
+   ]
+  },
+  {
+   "id": "staff_incident",
+   "title": "Επικοινώνησε με τον επισκέπτη και έλεγξε το περιστατικό εξυπηρέτησης",
+   "department": "Υποδοχή",
+   "minutes": 20,
+   "cost": 0,
+   "categories": [
+    "staff"
+   ]
+  },
+  {
+   "id": "manager_meeting",
+   "title": "Συνάντησε τον επισκέπτη αυτοπροσώπως ως υπεύθυνος",
+   "department": "Διεύθυνση",
+   "minutes": 20,
+   "cost": 0,
+   "categories": [
+    "staff"
+   ]
+  },
+  {
+   "id": "extra_shift",
+   "title": "Πρόσθεσε άτομο στη βάρδια τις ώρες αιχμής",
+   "department": "Υποδοχή",
+   "minutes": 30,
+   "cost": 50,
+   "categories": [
+    "staff"
+   ]
+  },
+  {
+   "id": "service_protocol",
+   "title": "Γράψε σύντομο πρωτόκολλο εξυπηρέτησης για την ομάδα",
+   "department": "Διεύθυνση",
+   "minutes": 45,
+   "cost": 0,
+   "categories": [
+    "staff"
+   ]
+  },
+  {
+   "id": "food_check",
+   "title": "Έλεγξε την ποιότητα και τη διαθεσιμότητα του πρωινού",
+   "department": "Εστίαση",
+   "minutes": 25,
+   "cost": 20,
+   "categories": [
+    "food"
+   ]
+  },
+  {
+   "id": "menu_refresh",
+   "title": "Ανανέωσε το μενού με περισσότερες επιλογές",
+   "department": "Εστίαση",
+   "minutes": 60,
+   "cost": 60,
+   "categories": [
+    "food"
+   ]
+  },
+  {
+   "id": "supplier_review",
+   "title": "Έλεγξε τον προμηθευτή και δοκίμασε εναλλακτικό",
+   "department": "Εστίαση",
+   "minutes": 45,
+   "cost": 30,
+   "categories": [
+    "food"
+   ]
+  },
+  {
+   "id": "buffet_timing",
+   "title": "Ρύθμισε τις ώρες και τον ανεφοδιασμό του μπουφέ",
+   "department": "Εστίαση",
+   "minutes": 20,
+   "cost": 0,
+   "categories": [
+    "food"
+   ]
+  },
+  {
+   "id": "noise_check",
+   "title": "Διερεύνησε την πηγή θορύβου και πρότεινε λύση στον επισκέπτη",
+   "department": "Υποδοχή",
+   "minutes": 20,
+   "cost": 0,
+   "categories": [
+    "noise"
+   ]
+  },
+  {
+   "id": "quiet_hours",
+   "title": "Εφάρμοσε ώρες κοινής ησυχίας και ενημέρωσε τα γειτονικά δωμάτια",
+   "department": "Υποδοχή",
+   "minutes": 15,
+   "cost": 0,
+   "categories": [
+    "noise"
+   ]
+  },
+  {
+   "id": "soundproof",
+   "title": "Βελτίωσε την ηχομόνωση σε πόρτες και παράθυρα",
+   "department": "Συντήρηση",
+   "minutes": 90,
+   "cost": 140,
+   "categories": [
+    "noise"
+   ]
+  },
+  {
+   "id": "room_inspect",
+   "title": "Επιθεώρησε τον χώρο και τον εξοπλισμό του δωματίου",
+   "department": "Συντήρηση",
+   "minutes": 30,
+   "cost": 20,
+   "categories": [
+    "room"
+   ]
+  },
+  {
+   "id": "replace_furniture",
+   "title": "Αντικατάστησε το στρώμα ή τον φθαρμένο εξοπλισμό",
+   "department": "Συντήρηση",
+   "minutes": 60,
+   "cost": 150,
+   "categories": [
+    "room"
+   ]
+  },
+  {
+   "id": "room_extras",
+   "title": "Πρόσθεσε μικρές ανέσεις στο δωμάτιο",
+   "department": "Υποδοχή",
+   "minutes": 20,
+   "cost": 25,
+   "categories": [
+    "room"
+   ]
+  },
+  {
+   "id": "value_review",
+   "title": "Έλεγξε τη σχέση τιμής και παρεχόμενων υπηρεσιών",
+   "department": "Διεύθυνση",
+   "minutes": 25,
+   "cost": 0,
+   "categories": [
+    "value"
+   ]
+  },
+  {
+   "id": "price_adjust",
+   "title": "Προσάρμοσε την τιμή για τις επόμενες ημερομηνίες",
+   "department": "Διεύθυνση",
+   "minutes": 30,
+   "cost": 0,
+   "categories": [
+    "value"
+   ]
+  },
+  {
+   "id": "value_bundle",
+   "title": "Πρόσθεσε μια παροχή μέσα στην τιμή",
+   "department": "Διεύθυνση",
+   "minutes": 30,
+   "cost": 40,
+   "categories": [
+    "value"
+   ]
+  },
+  {
+   "id": "location_info",
+   "title": "Βελτίωσε τις οδηγίες πρόσβασης και την περιγραφή της τοποθεσίας",
+   "department": "Υποδοχή",
+   "minutes": 15,
+   "cost": 0,
+   "categories": [
+    "location"
+   ]
+  },
+  {
+   "id": "transfer",
+   "title": "Οργάνωσε μεταφορά από και προς τον σταθμό ή την παραλία",
+   "department": "Υποδοχή",
+   "minutes": 40,
+   "cost": 50,
+   "categories": [
+    "location"
+   ]
+  },
+  {
+   "id": "local_guide",
+   "title": "Φτιάξε σύντομο τοπικό οδηγό για τους επισκέπτες",
+   "department": "Υποδοχή",
+   "minutes": 60,
+   "cost": 10,
+   "categories": [
+    "location"
+   ]
+  },
+  {
+   "id": "amenities_check",
+   "title": "Έλεγξε τη διαθεσιμότητα και την κατάσταση των παροχών",
+   "department": "Συντήρηση",
+   "minutes": 30,
+   "cost": 25,
+   "categories": [
+    "amenities"
+   ]
+  },
+  {
+   "id": "partner_access",
+   "title": "Συμφώνησε πρόσβαση σε αντίστοιχη παροχή συνεργάτη",
+   "department": "Διεύθυνση",
+   "minutes": 45,
+   "cost": 40,
+   "categories": [
+    "amenities"
+   ]
+  },
+  {
+   "id": "contractor",
+   "title": "Κάλεσε εξειδικευμένο εξωτερικό τεχνικό",
+   "department": "Συντήρηση",
+   "minutes": 90,
+   "cost": 120,
+   "categories": [
+    "maintenance",
+    "amenities"
+   ]
+  },
+  {
+   "id": "preventive_check",
+   "title": "Βάλε προληπτικό έλεγχο στο εβδομαδιαίο πρόγραμμα",
+   "department": "Συντήρηση",
+   "minutes": 40,
+   "cost": 0,
+   "categories": [
+    "clean",
+    "maintenance",
+    "room",
+    "amenities"
+   ]
+  },
+  {
+   "id": "room_change",
+   "title": "Πρότεινε στον επισκέπτη αλλαγή δωματίου",
+   "department": "Υποδοχή",
+   "minutes": 25,
+   "cost": 0,
+   "categories": [
+    "clean",
+    "maintenance",
+    "noise",
+    "room"
+   ]
+  },
+  {
+   "id": "partial_refund",
+   "title": "Πρότεινε μερική επιστροφή χρημάτων",
+   "department": "Διεύθυνση",
+   "minutes": 15,
+   "cost": 60,
+   "categories": [
+    "clean",
+    "maintenance",
+    "noise",
+    "room",
+    "value"
+   ]
+  },
+  {
+   "id": "goodwill_gift",
+   "title": "Πρόσφερε κέρασμα ή δωρεάν late check-out",
+   "department": "Υποδοχή",
+   "minutes": 10,
+   "cost": 10,
+   "categories": [
+    "staff",
+    "food",
+    "noise",
+    "value",
+    "location",
+    "amenities"
+   ]
+  },
+  {
+   "id": "team_training",
+   "title": "Κάνε σύντομη εκπαίδευση της ομάδας στο θέμα που αναφέρεται",
+   "department": "Διεύθυνση",
+   "minutes": 60,
+   "cost": 0,
+   "categories": [
+    "clean",
+    "staff",
+    "food"
+   ]
+  },
+  {
+   "id": "listing_update",
+   "title": "Διόρθωσε περιγραφή και φωτογραφίες στις πλατφόρμες",
+   "department": "Διεύθυνση",
+   "minutes": 30,
+   "cost": 0,
+   "categories": [
+    "noise",
+    "room",
+    "value",
+    "location",
+    "amenities"
+   ]
+  },
+  {
+   "id": "pre_arrival_note",
+   "title": "Στείλε στους επόμενους επισκέπτες ενημέρωση πριν από την άφιξη",
+   "department": "Υποδοχή",
+   "minutes": 20,
+   "cost": 0,
+   "categories": [
+    "value",
+    "location",
+    "amenities"
+   ]
+  },
+  {
+   "id": "apology_call",
+   "title": "Κάλεσε τον επισκέπτη, ζήτησε συγγνώμη και συμφωνήστε λύση",
+   "department": "Υποδοχή",
+   "minutes": 10,
+   "cost": 0,
+   "categories": [
+    "clean",
+    "maintenance",
+    "staff",
+    "food",
+    "noise",
+    "room",
+    "value",
+    "location",
+    "amenities"
+   ]
+  }
+ ]
+}

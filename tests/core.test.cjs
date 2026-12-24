@@ -374,3 +374,189 @@ test("xlsx generator sanitizes lone UTF-16 surrogates, guards formula prefixes, 
   assert.ok(!xmlText.includes("\uffff"));
 });
 
+
+test("web and Android share these analysis cases", () => {
+  for (const c of require("./analysis_cases.json")) {
+    const r = core.analyze(c.text);
+    assert.deepEqual(clone(r.pending.map((i) => [i.category, i.severity])), c.pending, c.text);
+    if (c.triage) assert.equal(r.triage, c.triage, c.text);
+  }
+});
+
+test("a complaint without a topic is kept for a person to check, not sent to reception", () => {
+  assert.deepEqual(clone(core.analyze("Παλιό.").needsReview), ["Παλιό."]);
+  assert.deepEqual(clone(core.analyze("The room was dirty. Terrible.").needsReview), ["Terrible."]);
+  assert.deepEqual(clone(core.analyze("The room was dirty.").needsReview), []);
+});
+
+test("every recommendation counts at least its own review", () => {
+  const recs = core.recommendations(core.seedState());
+  assert.ok(recs.every((r) => r.recurrence >= 1));
+});
+
+test("the embedded model is the trained one, and Android ships the same file", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  const root = path.join(__dirname, "..");
+  const trained = JSON.parse(fs.readFileSync(path.join(root, "ml/model/knn_model.json"), "utf8"));
+  assert.deepEqual(clone(core.KNN_MODEL), trained);
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(root, "android-app/app/src/main/assets/knn_model.json"), "utf8")),
+    trained,
+  );
+  for (const p of core.PROPS) assert.equal(trained.properties[p.id].price_tier, p.price, p.id);
+});
+
+test("50 golden cases: same neighbours, order and scores as Python", () => {
+  const golden = require("../ml/model/golden_cases.json");
+  assert.equal(golden.length, 50);
+  for (const g of golden) {
+    const r = core.knnRecommend(g.category, g.profile);
+    assert.deepEqual(clone(r.neighbours.map((n) => [n.index, n.weight])), g.neighbours);
+    const top = clone(r.actions.slice(0, 5));
+    assert.deepEqual(top.map((a) => [a.id, a.votes]), g.top5.map((t) => [t[0], t[2]]));
+    top.forEach((a, i) => assert.ok(Math.abs(a.probability - g.top5[i][1]) < 1e-9));
+  }
+});
+
+const firstFor = (data, id, category) => {
+  const review = data.reviews.find((r) => r.id === id);
+  const issue = core.analyze(review.text).pending.find((i) => i.category === category);
+  return core.recommendationFor(data, review, issue);
+};
+
+test("a recommendation carries five different options, best first", () => {
+  for (const rec of core.recommendations(core.seedState())) {
+    assert.equal(rec.options.length, 5);
+    assert.equal(new Set(rec.options.map((o) => o.actionId)).size, 5);
+    assert.equal(rec.actionId, rec.options[0].actionId);
+    for (let i = 1; i < 5; i++) assert.ok(rec.options[i - 1].probability >= rec.options[i].probability);
+  }
+});
+
+test("guest presence and the manager's goal change the ranking", () => {
+  const data = core.seedState();
+  const order = () => firstFor(data, 39, "maintenance").options.map((o) => o.actionId).join();
+  const before = order();
+  data.reviews.find((r) => r.id === 39).guestPresent = true;
+  const guest = order();
+  assert.notEqual(guest, before);
+  data.profile.managerGoal = "fast";
+  assert.notEqual(order(), guest);
+});
+
+test("«Δεν ταιριάζει» brings the next option, is stored, and can be undone", () => {
+  const data = core.seedState();
+  const rec = firstFor(data, 39, "maintenance");
+  assert.equal(core.rejectAction(data, rec, rec.actionId), true);
+  const next = firstFor(data, 39, "maintenance");
+  assert.equal(next.actionId, rec.options[1].actionId);
+  assert.ok(!next.options.some((o) => o.actionId === rec.actionId));
+  assert.equal(core.validStoredState(clone(data)), true);
+  let current = next;
+  while (core.rejectAction(data, current, current.actionId)) current = firstFor(data, 39, "maintenance");
+  assert.equal(current.options.length, 1);
+  assert.equal(core.restoreRejected(data, rec.key), true);
+  assert.equal(firstFor(data, 39, "maintenance").actionId, rec.actionId);
+  assert.equal(data.decisions.length, 0);
+});
+
+test("own decisions vote as new neighbours for similar incidents", () => {
+  const profile = [3, 2, 1, 0, 2, 1, 1, 0];
+  const base = core.knnRecommend("maintenance", profile).actions;
+  const target = base[0].id;
+  const decisions = Array.from({ length: 10 }, (_, i) => ({
+    key: `x${i}`, category: "maintenance", profile, votes: { [target]: 0 },
+  }));
+  const after = core.knnRecommend("maintenance", profile, decisions);
+  assert.equal(after.neighbours.filter((n) => n.own).length, 10);
+  assert.ok(after.actions.find((a) => a.id === target).probability < base[0].probability);
+});
+
+test("approving another option assigns exactly that option and records it", () => {
+  const data = core.seedState();
+  const rec = firstFor(data, 39, "maintenance");
+  core.markReviewed(data, 39);
+  const chosen = core.applyOption(rec, rec.options[2].actionId);
+  assert.equal(core.approveAction(data, chosen), true);
+  const task = data.tasks.at(-1);
+  assert.equal(task.title, rec.options[2].title);
+  assert.equal(task.options, undefined);
+  assert.deepEqual(clone(data.decisions[0].votes), { [chosen.actionId]: 1 });
+  assert.equal(core.validStoredState(clone(data)), true);
+});
+
+test("the plan swaps to a later option when the first does not fit", () => {
+  const option = (actionId, effort, cost, probability) => ({ actionId, title: actionId, effort, cost, probability });
+  const candidate = (...options) => ({ key: options[0].actionId, options, ...options[0] });
+  const plan = core.buildPlan(
+    [candidate(option("big", 90, 120, 0.9), option("unlikely", 5, 0, 0.3), option("small", 20, 0, 0.7))],
+    { minutes: 30, budget: 25 },
+  );
+  assert.deepEqual(clone(plan.selected.map((a) => [a.title, a.replacedFirst])), [["small", true]]);
+});
+
+test("data saved by the previous version still loads", () => {
+  const old = clone(core.seedState());
+  delete old.decisions;
+  delete old.planSettings;
+  delete old.profile.managerGoal;
+  old.tasks.forEach((t) => ["actionId", "probability", "votes", "approvals"].forEach((k) => delete t[k]));
+  assert.equal(core.validStoredState(old), true);
+  assert.equal(core.normalizeProfile(old.profile).managerGoal, "lasting");
+  const bad = clone(core.seedState());
+  bad.decisions = [{ key: "1:clean", category: "clean", profile: [1], votes: {} }];
+  assert.equal(core.validStoredState(bad), false);
+});
+
+test("step 4 web regressions: groupName formula guard, unresolved, Greek stems, decimal comma, iso date, roleTitle, EN greeting", () => {
+  // 1. unresolved must never match resolved
+  const unres = core.analyze("The WiFi issue is unresolved.");
+  assert.equal(unres.triage, "real_pending");
+  assert.equal(unres.pending.length, 1);
+  assert.equal(unres.pending[0].resolved, false);
+
+  const notRepaired = core.analyze("Ο κλιματισμός ήταν χαλασμένος, αλλά δεν αποκαταστάθηκε.");
+  assert.equal(notRepaired.triage, "real_pending");
+
+  // 2. Greek positive stem false positives («Καλαμπάκα», «οκτώ», «Τελείωσε», «καθαριότητα»)
+  assert.equal(core.analyze("Καλαμπάκα.").signalCount, 0);
+  assert.equal(core.analyze("οκτώ").signalCount, 0);
+  const ranOut = core.analyze("Τελείωσε το ζεστό νερό.");
+  assert.ok(ranOut.pending.length >= 1);
+  assert.equal(ranOut.aspects.find((a) => a.key === "maintenance")?.sentiment, "negative");
+  const badClean = core.analyze("Απαράδεκτη καθαριότητα.");
+  assert.equal(badClean.aspects.find((a) => a.key === "clean")?.sentiment, "negative");
+
+  // 3. Decimal comma stays intact
+  const dec = core.analyze("Room rating 3,5 was poor.");
+  assert.ok(dec.pending.length === 1 && dec.pending[0].quote.includes("3,5"));
+
+  // 4. Calendar date validation & profile <= 80 chars
+  const badDate = clone(core.seedState());
+  badDate.reviews[0].date = "2026-99-99";
+  assert.equal(core.validStoredState(badDate), false);
+  const badProf = clone(core.seedState());
+  badProf.profile = { managerName: "A".repeat(81), roleTitle: "Mgr", groupName: "Grp", replyTone: "warm", managerGoal: "lasting" };
+  assert.equal(core.validStoredState(badProf), false);
+
+  // 5. groupName formula injection is escaped in Sheet 1, and managerName + roleTitle appear in reports
+  const data = core.seedState();
+  data.profile = core.normalizeProfile({
+    managerName: "Μαρία Κ.",
+    roleTitle: "Operations Lead",
+    groupName: "=CMD|calc!A0",
+    replyTone: "warm",
+  });
+  const report = core.buildReportData(data, { property: "all", days: 60, source: "all", sentiment: "all" });
+  const sheets = core.buildXlsxSheets(report);
+  assert.ok(String(sheets[0].rows[2][2].v).startsWith("'=CMD|"), sheets[0].rows[2][2].v);
+  const flatSheet1 = sheets[0].rows.flat().map((c) => c.v).join(" ");
+  assert.match(flatSheet1, /Μαρία Κ\./);
+  assert.match(flatSheet1, /Operations Lead/);
+  assert.match(core.buildPrintableReportHTML(report), /Operations Lead/);
+  assert.match(core.buildReportSummaryText(report), /Operations Lead/);
+
+  // 6. English reply draft avoids inserting Greek first name into "Dear ..."
+  const enDraft = core.draftReplyText(data.reviews[0], { lang: "en", tone: "formal", profile: data.profile });
+  assert.match(enDraft, /^Dear Guest,/);
+});

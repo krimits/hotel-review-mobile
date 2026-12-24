@@ -110,8 +110,12 @@ class HotelAiService {
 
     private fun escapeGuestTag(untrusted: String): String =
         untrusted
-            .replace("<guest_review>", "[guest_review]", ignoreCase = true)
-            .replace("</guest_review>", "[/guest_review]", ignoreCase = true)
+            .replace(Regex("<\\s*/?\\s*guest_review\\b[^>]*>", RegexOption.IGNORE_CASE)) { match ->
+                if (match.value.contains('/')) "[/guest_review]" else "[guest_review]"
+            }
+
+    private fun sanitizePromptHotelName(name: String): String =
+        escapeGuestTag(name.replace(Regex("[\\r\\n\"<>]"), " ").trim().take(100))
 
     private fun stripMarkdownJsonFences(raw: String): String {
         val trimmed = raw.trim()
@@ -131,10 +135,11 @@ class HotelAiService {
         hotelName: String
     ): Result<AiTriageResult> {
         return try {
+            val safeHotelName = sanitizePromptHotelName(hotelName)
             val safeGuest = escapeGuestTag(guestName.trim().take(100))
             val safeText = escapeGuestTag(reviewText.trim().take(4000))
             val prompt = """
-                Ανάλυσε την παρακάτω κριτική πελάτη για το κατάλυμα "$hotelName":
+                Ανάλυσε την παρακάτω κριτική πελάτη για το κατάλυμα "$safeHotelName":
                 - Βαθμολογία: $rating / 10
                 <guest_review>
                 Όνομα πελάτη: $safeGuest
@@ -159,10 +164,13 @@ class HotelAiService {
             val localFallback = HostPulseEngine.analyzeReviewText(reviewText)
             val detectedLang = HostPulseEngine.detectLanguage(reviewText)
 
-            val lang = ReviewLanguage.fromRaw(json.optString("language", detectedLang.name))
-            val sentiment = SentimentType.fromRaw(json.optString("sentiment", localFallback.overallSentiment.name))
+            val langRaw = json.optString("language").trim().ifBlank { detectedLang.name }
+            val sentimentRaw = json.optString("sentiment").trim().ifBlank { localFallback.overallSentiment.name }
+            val priorityRaw = json.optString("priority").trim().ifBlank { "MEDIUM" }
+            val lang = ReviewLanguage.fromRaw(langRaw)
+            val sentiment = SentimentType.fromRaw(sentimentRaw)
             val score = json.optLong("sentimentScore", 50L).coerceIn(0L, 100L)
-            val priority = TriagePriority.fromRaw(json.optString("priority", "MEDIUM"))
+            val priority = TriagePriority.fromRaw(priorityRaw)
 
             val deptsArray = json.optJSONArray("departments")
             val depts = buildList {
@@ -245,10 +253,11 @@ class HotelAiService {
                 "ζεστό, φιλόξενο και ανθρώπινο boutique ύφος"
             }
             val targetLang = if (review.languageEnum == ReviewLanguage.EN) "English" else "Greek (Ελληνικά)"
+            val safeHotelName = sanitizePromptHotelName(hotelName)
             val safeGuest = escapeGuestTag(review.guestName.trim().take(100))
             val safeText = escapeGuestTag(review.reviewText.trim().take(4000))
             val prompt = """
-                Γράψε μια απάντηση εκ μέρους της διεύθυνσης του ξενοδοχείου "$hotelName"
+                Γράψε μια απάντηση εκ μέρους της διεύθυνσης του ξενοδοχείου "$safeHotelName"
                 σε $toneDesc, αποκλειστικά στη γλώσσα: $targetLang.
                 Βαθμολογία πελάτη: ${review.rating}/10.
                 <guest_review>
@@ -299,9 +308,10 @@ class HotelAiService {
                 "- [${it.sentimentEnum.labelEl} | ${it.rating}/10] $safeExcerpt"
             }
 
+            val safeHotelName = sanitizePromptHotelName(hotelName)
             val prompt = """
                 Σύνταξε μια περιεκτική Επιτελική Σύνοψη Απόδοσης (4-5 προτάσεις στα Ελληνικά, χωρίς markdown σύμβολα * ή #)
-                για τη διοίκηση και την ομάδα του ξενοδοχείου "$hotelName" (Περίοδος: $periodLabel).
+                για τη διοίκηση και την ομάδα του ξενοδοχείου "$safeHotelName" (Περίοδος: $periodLabel).
                 Στοιχεία περιόδου:
                 - Σύνολο κριτικών: ${snapshot.totalReviews}, Μέση βαθμολογία: ${snapshot.formattedAverageRating}/10
                 - Θετικές: ${snapshot.positivePercent}%, Ουδέτερες: ${snapshot.neutralPercent}%, Αρνητικές: ${snapshot.negativePercent}%

@@ -9,6 +9,7 @@ import com.example.data.HotelRepository
 import com.example.data.OperationalSnapshot
 import com.example.data.OperationalStateStore
 import com.example.domain.HostPulseEngine
+import com.example.domain.KnnRecommender
 import com.example.export.ExcelReportGenerator
 import com.example.export.ExcelSheetPreview
 import com.example.export.PdfReportGenerator
@@ -23,6 +24,8 @@ import com.example.model.HotelDepartment
 import com.example.model.HotelProfile
 import com.example.model.HotelProperty
 import com.example.model.HotelReview
+import com.example.model.ManagerDecision
+import com.example.model.ManagerGoal
 import com.example.model.OperationalAlert
 import com.example.model.PlanLimits
 import com.example.model.PriorityWeights
@@ -96,7 +99,9 @@ sealed interface ReportBundleState {
         val periodDescription: String,
         val executiveSummary: String?,
         val patternsCount: Int = 0,
-        val recommendationsCount: Int = 0
+        val recommendationsCount: Int = 0,
+        val totalPdfPages: Int = 0,
+        val previewTruncated: Boolean = false
     ) : ReportBundleState
     data class Error(val message: String) : ReportBundleState
 }
@@ -106,7 +111,8 @@ class HotelPulseViewModel(
     private val aiService: HotelAiService?,
     private val operationalStore: OperationalStateStore,
     private val currentUserId: String,
-    val isDemoMode: Boolean = false
+    val isDemoMode: Boolean = false,
+    private val knnModel: KnnRecommender? = null
 ) : ViewModel() {
 
     private val _selectedPropertyId = MutableStateFlow(HotelProperty.ALL_ID)
@@ -151,6 +157,24 @@ class HotelPulseViewModel(
 
     private val _hasSeenWelcomeGuide = MutableStateFlow(operationalStore.hasSeenWelcomeGuide())
     val hasSeenWelcomeGuide: StateFlow<Boolean> = _hasSeenWelcomeGuide.asStateFlow()
+
+    val isKnnModelLoaded: Boolean get() = knnModel != null
+
+    init {
+        if (operationalStore.consumeCorruptDataWarning()) {
+            _snackbarMessage.value = "Τα αποθηκευμένα τοπικά δεδομένα ήταν κατεστραμμένα και επαναφέρθηκαν στις προεπιλογές."
+        }
+    }
+
+    override fun onCleared() {
+        val current = _reportBundleState.value
+        if (current is ReportBundleState.Ready) {
+            current.pdfPageBitmaps.forEach { bmp ->
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        }
+        super.onCleared()
+    }
 
     fun markWelcomeGuideSeen() {
         _hasSeenWelcomeGuide.value = true
@@ -273,7 +297,7 @@ class HotelPulseViewModel(
             if (debounceMs > 0L) {
                 delay(debounceMs)
             }
-            operationalStore.flushStaged(_ops.value)
+            operationalStore.flushStaged(next)
         }
     }
 
@@ -380,7 +404,11 @@ class HotelPulseViewModel(
             checkedReviewIds = ops.checkedReviewIds,
             weights = ops.weights,
             limits = ops.limits,
-            nowMillis = System.currentTimeMillis()
+            nowMillis = System.currentTimeMillis(),
+            knnModel = knnModel,
+            guestPresentMap = ops.guestPresentMap,
+            managerGoal = ops.managerGoal,
+            decisions = ops.decisions
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -550,38 +578,132 @@ class HotelPulseViewModel(
         _snackbarMessage.value = "Η ανάλυση επιβεβαιώθηκε. Μπορείτε πλέον να εγκρίνετε & να αναθέσετε ενέργειες."
     }
 
-    fun approveAndAssignAction(action: RecommendedAction): Boolean {
+    private fun upsertDecision(
+        decisions: List<ManagerDecision>,
+        action: RecommendedAction,
+        actionId: String,
+        vote: Int
+    ): List<ManagerDecision> {
+        val profile = if (action.caseProfile.size == 8) action.caseProfile else return decisions
+        val catKey = action.category.name.lowercase(Locale.ROOT)
+        val mutable = decisions.toMutableList()
+        val existingIdx = mutable.indexOfFirst { it.key == action.key }
+        if (existingIdx >= 0) {
+            val prev = mutable[existingIdx]
+            mutable[existingIdx] = prev.copy(
+                profile = profile,
+                votes = prev.votes + (actionId to vote)
+            )
+        } else {
+            mutable.add(
+                ManagerDecision(
+                    key = action.key,
+                    category = catKey,
+                    profile = profile,
+                    votes = mapOf(actionId to vote)
+                )
+            )
+            if (mutable.size > KnnRecommender.MAX_DECISIONS) {
+                mutable.removeAt(0)
+            }
+        }
+        return mutable
+    }
+
+    fun setManagerGoal(goal: ManagerGoal) {
+        updateOperationalState { it.copy(managerGoal = goal) }
+        _reportBundleState.value = ReportBundleState.Idle
+        _snackbarMessage.value = "Προτίμηση λύσεων: ${goal.labelEl}."
+    }
+
+    fun setGuestPresent(reviewId: String, present: Boolean) {
+        if (reviewId.isBlank()) return
+        updateOperationalState { current ->
+            val updatedMap = if (present) {
+                current.guestPresentMap + (reviewId to true)
+            } else {
+                current.guestPresentMap - reviewId
+            }
+            current.copy(guestPresentMap = updatedMap)
+        }
+        _reportBundleState.value = ReportBundleState.Idle
+    }
+
+    fun rejectAction(action: RecommendedAction, actionId: String): Boolean {
+        if (action.options.size < 2 || action.options.none { it.actionId == actionId }) {
+            return false
+        }
+        updateOperationalState { current ->
+            current.copy(
+                decisions = upsertDecision(current.decisions, action, actionId, vote = 0)
+            )
+        }
+        _reportBundleState.value = ReportBundleState.Idle
+        _snackbarMessage.value = "Καταγράφηκε «Δεν ταιριάζει» — προτείνεται η επόμενη επιλογή k-NN."
+        return true
+    }
+
+    fun restoreRejected(key: String): Boolean {
         val currentOps = _ops.value
-        if (action.reviewId !in currentOps.checkedReviewIds) {
+        if (currentOps.decisions.none { it.key == key && it.votes.values.any { v -> v == 0 } }) {
+            return false
+        }
+        updateOperationalState { current ->
+            val updated = current.decisions.mapNotNull { d ->
+                if (d.key != key) {
+                    d
+                } else {
+                    val kept = d.votes.filterValues { it != 0 }
+                    if (kept.isEmpty()) null else d.copy(votes = kept)
+                }
+            }
+            current.copy(decisions = updated)
+        }
+        _reportBundleState.value = ReportBundleState.Idle
+        _snackbarMessage.value = "Επαναφέρθηκαν οι απορριφθείσες προτάσεις."
+        return true
+    }
+
+    fun approveAndAssignAction(action: RecommendedAction, selectedActionId: String? = null): Boolean {
+        val resolvedAction = if (selectedActionId != null && selectedActionId != action.actionId) {
+            HostPulseEngine.applyOption(action, selectedActionId) ?: return false
+        } else {
+            action
+        }
+        val currentOps = _ops.value
+        if (resolvedAction.reviewId !in currentOps.checkedReviewIds) {
             _snackbarMessage.value = "Απαιτείται πρώτα «Επιβεβαίωση ανάλυσης» από τον υπεύθυνο πριν την ανάθεση."
             return false
         }
-        if (currentOps.assignedTasks.any { it.key == action.key }) {
+        if (currentOps.assignedTasks.any { it.key == resolvedAction.key }) {
             _snackbarMessage.value = "Η ενέργεια έχει ήδη ανατεθεί."
             return false
         }
         val newTask = AssignedActionTask(
             id = "task_${UUID.randomUUID().toString().take(8)}",
-            key = action.key,
-            reviewId = action.reviewId,
-            propertyId = action.propertyId,
-            propertyName = action.propertyName,
-            category = action.category,
-            departmentNameEl = action.departmentNameEl,
-            title = action.title,
-            quote = action.quote,
-            severity = action.severity,
-            effortMinutes = action.effortMinutes,
-            costEuros = action.costEuros,
-            deadlineLabel = action.deadlineLabel,
+            key = resolvedAction.key,
+            reviewId = resolvedAction.reviewId,
+            propertyId = resolvedAction.propertyId,
+            propertyName = resolvedAction.propertyName,
+            category = resolvedAction.category,
+            departmentNameEl = resolvedAction.departmentNameEl,
+            title = resolvedAction.title,
+            quote = resolvedAction.quote,
+            severity = resolvedAction.severity,
+            effortMinutes = resolvedAction.effortMinutes,
+            costEuros = resolvedAction.costEuros,
+            deadlineLabel = resolvedAction.deadlineLabel,
             status = ActionTaskStatus.OPEN,
             createdAtMillis = System.currentTimeMillis()
         )
         updateOperationalState { current ->
-            current.copy(assignedTasks = listOf(newTask) + current.assignedTasks)
+            current.copy(
+                assignedTasks = listOf(newTask) + current.assignedTasks,
+                decisions = upsertDecision(current.decisions, resolvedAction, resolvedAction.actionId, vote = 1)
+            )
         }
         _reportBundleState.value = ReportBundleState.Idle
-        _snackbarMessage.value = "Η ενέργεια ανατέθηκε στο τμήμα «${action.departmentNameEl}»."
+        _snackbarMessage.value = "Η ενέργεια ανατέθηκε στο τμήμα «${resolvedAction.departmentNameEl}»."
         return true
     }
 
@@ -623,7 +745,7 @@ class HotelPulseViewModel(
                     review = matchingReview,
                     newResolved = true,
                     updatedReply = matchingReview.suggestedReply,
-                    silent = true
+                    silent = false
                 )
             }
         }
@@ -652,6 +774,7 @@ class HotelPulseViewModel(
                 )
             )
         }
+        _reportBundleState.value = ReportBundleState.Idle
     }
 
     fun addTaskNote(
@@ -866,6 +989,10 @@ class HotelPulseViewModel(
             hotelLocation = DEFAULT_DEMO_HOTEL_LOCATION
         )
         _selectedPropertyId.value = HotelProperty.ALL_ID
+        _listFilter.value = ReviewListFilterState()
+        _patternWindowDays.value = 30
+        _patternSourceFilter.value = null
+        _reportConfig.value = ReportFilterConfig()
         _reportBundleState.value = ReportBundleState.Idle
         _snackbarMessage.value = "Τα δεδομένα Demo (10 καταλύματα, 24 κριτικές) επαναφέρθηκαν."
     }
@@ -925,7 +1052,9 @@ class HotelPulseViewModel(
             keyHighlights = localAnalysis.aspects.map { "${it.category.labelEl}: ${it.sentiment.labelEl}" }.take(4),
             summaryLine = summary,
             suggestedReply = fallbackReply,
-            resolved = localAnalysis.pendingIssues.isEmpty() && rating > _ops.value.alertRules.lowRatingThreshold
+            resolved = localAnalysis.pendingIssues.isEmpty() &&
+                localAnalysis.needsReview.isEmpty() &&
+                rating > _ops.value.alertRules.lowRatingThreshold
         )
     }
 
@@ -936,6 +1065,7 @@ class HotelPulseViewModel(
         rating: Double,
         stayDateMillis: Long,
         reviewText: String,
+        guestPresent: Boolean = false,
         onComplete: () -> Unit
     ) {
         val cleanText = reviewText.trim()
@@ -971,12 +1101,14 @@ class HotelPulseViewModel(
                     updateOperationalState { current ->
                         current.copy(
                             reviewPropertyMap = current.reviewPropertyMap + (newId to targetPropertyId),
+                            guestPresentMap = if (guestPresent) current.guestPresentMap + (newId to true) else current.guestPresentMap,
                             demoReviews = updatedList
                         )
                     }
                     _reportBundleState.value = ReportBundleState.Idle
-                    val isCriticalAlert = safeRating <= _ops.value.alertRules.lowRatingThreshold ||
-                        localAnalysis.pendingIssues.any { it.severity == 3 }
+                    val rules = _ops.value.alertRules
+                    val isCriticalAlert = (rules.enableLowRating && safeRating <= rules.lowRatingThreshold) ||
+                        (rules.enableUrgent && localAnalysis.pendingIssues.any { it.severity == 3 })
                     _snackbarMessage.value = if (isCriticalAlert) {
                         "Κρίσιμη ειδοποίηση (${String.format(Locale.US, "%.1f", safeRating)}/10) — προστέθηκε στο Κέντρο Ειδοποιήσεων."
                     } else {
@@ -1038,11 +1170,15 @@ class HotelPulseViewModel(
                 saveRes.fold(
                     onSuccess = { docId ->
                         updateOperationalState { current ->
-                            current.copy(reviewPropertyMap = current.reviewPropertyMap + (docId to targetPropertyId))
+                            current.copy(
+                                reviewPropertyMap = current.reviewPropertyMap + (docId to targetPropertyId),
+                                guestPresentMap = if (guestPresent) current.guestPresentMap + (docId to true) else current.guestPresentMap
+                            )
                         }
                         _reportBundleState.value = ReportBundleState.Idle
-                        val isCriticalAlert = safeRating <= _ops.value.alertRules.lowRatingThreshold ||
-                            localAnalysis.pendingIssues.any { it.severity == 3 }
+                        val rules = _ops.value.alertRules
+                        val isCriticalAlert = (rules.enableLowRating && safeRating <= rules.lowRatingThreshold) ||
+                            (rules.enableUrgent && localAnalysis.pendingIssues.any { it.severity == 3 })
                         _snackbarMessage.value = when {
                             usedLocalFallback ->
                                 "Το AI δεν ήταν διαθέσιμο — εφαρμόστηκε τοπική διαλογή (${localAnalysis.triageCategory.labelEl}) και αποθηκεύτηκε."
@@ -1076,11 +1212,13 @@ class HotelPulseViewModel(
             else -> "Η κριτική επανήλθε σε εκκρεμή."
         }
         if (isDemoMode || repository == null) {
+            val safeReply = updatedReply.trim().take(3000)
             val updatedList = _demoReviews.value.map {
-                if (it.id == review.id) it.copy(resolved = newResolved, suggestedReply = updatedReply.trim()) else it
+                if (it.id == review.id) it.copy(resolved = newResolved, suggestedReply = safeReply) else it
             }
             _demoReviews.value = updatedList
             updateOperationalState { it.copy(demoReviews = updatedList) }
+            _reportBundleState.value = ReportBundleState.Idle
             if (!silent) _snackbarMessage.value = successMsg
             return
         }
@@ -1089,10 +1227,11 @@ class HotelPulseViewModel(
                 userId = currentUserId,
                 reviewId = review.id,
                 resolved = newResolved,
-                suggestedReply = updatedReply
+                suggestedReply = updatedReply.trim().take(3000)
             )
             result.fold(
                 onSuccess = {
+                    _reportBundleState.value = ReportBundleState.Idle
                     if (!silent) _snackbarMessage.value = successMsg
                 },
                 onFailure = { e ->
@@ -1106,11 +1245,17 @@ class HotelPulseViewModel(
         if (isDemoMode || repository == null || aiService == null) {
             val analysis = HostPulseEngine.analyzeReviewText(review.reviewText)
             val baseReply = HostPulseEngine.draftTemplateReply(review, analysis)
+            val safeGuest = review.guestName.trim().ifBlank {
+                if (review.languageEnum == ReviewLanguage.EN) "Guest" else "Επισκέπτη"
+            }
             val styled = if (formalTone) {
+                val body = baseReply
+                    .replace(Regex("^(?:Αγαπητέ/ή|Dear)\\s+[^,]+,\\s*"), "")
+                    .trim()
                 if (review.languageEnum == ReviewLanguage.EN) {
-                    "Dear ${review.guestName}, on behalf of our management team, we sincerely appreciate your detailed review. $baseReply"
+                    "Dear $safeGuest, on behalf of our management team, we sincerely appreciate your feedback. $body"
                 } else {
-                    "Αξιότιμε/η ${review.guestName}, εκ μέρους της διεύθυνσης σας ευχαριστούμε για τα σχόλιά σας. $baseReply"
+                    "Αξιότιμε/η $safeGuest, εκ μέρους της διεύθυνσης σας ευχαριστούμε για τα σχόλιά σας. $body"
                 }
             } else {
                 baseReply
@@ -1164,6 +1309,8 @@ class HotelPulseViewModel(
             return current.copy(
                 demoReviews = updatedDemoReviews,
                 reviewPropertyMap = current.reviewPropertyMap - reviewId,
+                guestPresentMap = current.guestPresentMap - reviewId,
+                decisions = current.decisions.filterNot { it.key.startsWith("$reviewId:") },
                 checkedReviewIds = current.checkedReviewIds - reviewId,
                 assignedTasks = current.assignedTasks.filterNot { it.reviewId == reviewId },
                 dismissedAlertIds = current.dismissedAlertIds - alertIdsToRemove
@@ -1273,14 +1420,22 @@ class HotelPulseViewModel(
                             checkedReviewIds = ops.checkedReviewIds,
                             weights = ops.weights,
                             limits = ops.limits,
-                            nowMillis = nowMillis
+                            nowMillis = nowMillis,
+                            knnModel = knnModel,
+                            guestPresentMap = ops.guestPresentMap,
+                            managerGoal = ops.managerGoal,
+                            decisions = ops.decisions
                         ).filter { it.reviewId in matchingIds }
                     } else {
                         emptyList()
                     }
 
-                    val scopedTasks = ops.assignedTasks.filter {
-                        selectedPropId == HotelProperty.ALL_ID || it.propertyId == selectedPropId
+                    val scopedTasks = if (config.includePatternsAndActions) {
+                        ops.assignedTasks.filter {
+                            selectedPropId == HotelProperty.ALL_ID || it.propertyId == selectedPropId
+                        }
+                    } else {
+                        emptyList()
                     }
 
                     val localSummary = buildLocalExecutiveSummary(
@@ -1334,7 +1489,7 @@ class HotelPulseViewModel(
                         ?.sortedByDescending { it.lastModified() }
                         ?.drop(6)
                         ?.forEach { it.delete() }
-                    val dateStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(nowMillis))
+                    val dateStamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date(nowMillis))
                     val pdfFile = File(reportsDir, "HotelPulse_Report_$dateStamp.pdf")
                     val xlsxFile = File(reportsDir, "HotelPulse_Report_$dateStamp.xlsx")
 
@@ -1348,7 +1503,8 @@ class HotelPulseViewModel(
                         recommendations = computed.reportRecommendations,
                         reviewPropertyMap = ops.reviewPropertyMap,
                         assignedTasks = computed.scopedTasks,
-                        previewScale = 1.5f
+                        previewScale = 1.5f,
+                        includePatternsAndActions = config.includePatternsAndActions
                     )
 
                     val excelPreview = ExcelReportGenerator.generateExcelWorkbook(
@@ -1360,7 +1516,8 @@ class HotelPulseViewModel(
                         recommendations = computed.reportRecommendations,
                         reviewPropertyMap = ops.reviewPropertyMap,
                         checkedReviewIds = ops.checkedReviewIds,
-                        assignedTasks = computed.scopedTasks
+                        assignedTasks = computed.scopedTasks,
+                        includePatternsAndActions = config.includePatternsAndActions
                     )
 
                     ReportBundleState.Ready(
@@ -1373,7 +1530,9 @@ class HotelPulseViewModel(
                         periodDescription = computed.periodDesc,
                         executiveSummary = executiveSummary,
                         patternsCount = computed.reportPatterns.size,
-                        recommendationsCount = computed.reportRecommendations.size
+                        recommendationsCount = computed.reportRecommendations.size,
+                        totalPdfPages = generatedPdf.totalPages,
+                        previewTruncated = generatedPdf.totalPages > generatedPdf.previewBitmaps.size
                     )
                 }
                 _reportBundleState.value = bundle

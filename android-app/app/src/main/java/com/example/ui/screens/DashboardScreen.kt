@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -127,7 +128,8 @@ fun DashboardScreen(
     onSaveHotelProfile: (String, String) -> Unit,
     onSignOut: () -> Unit
 ) {
-    var showEditHotelDialog by remember { mutableStateOf(false) }
+    var showEditHotelDialog by rememberSaveable { mutableStateOf(false) }
+    var showResetConfirmDialog by rememberSaveable { mutableStateOf(false) }
     val activeProperty = remember(selectedPropertyId) { HotelProperty.byId(selectedPropertyId) }
     val heroTitle = activeProperty?.name ?: profile.hotelName
     val heroLocation = activeProperty?.location ?: profile.hotelLocation
@@ -146,7 +148,7 @@ fun DashboardScreen(
                     location = heroLocation,
                     isDemoMode = isDemoMode,
                     onEditHotel = { showEditHotelDialog = true },
-                    onResetDemo = onResetDemoData,
+                    onResetDemo = { showResetConfirmDialog = true },
                     onOpenExportStudio = onOpenExportStudio,
                     onOpenAddReview = onOpenAddReview,
                     onSignOut = onSignOut
@@ -240,10 +242,42 @@ fun DashboardScreen(
         EditHotelProfileDialog(
             initialName = profile.hotelName,
             initialLocation = profile.hotelLocation,
+            singlePropertyNote = activeProperty?.let {
+                "Σημείωση: Επεξεργάζεστε τα στοιχεία του ομίλου (εμφανίζονται στην επιλογή «Όλα τα καταλύματα» και στις αναφορές portfolio). Αυτή τη στιγμή προβάλλεται το «${it.name}»."
+            },
             onDismiss = { showEditHotelDialog = false },
             onSave = { name, location ->
                 onSaveHotelProfile(name, location)
                 showEditHotelDialog = false
+            }
+        )
+    }
+
+    if (showResetConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirmDialog = false },
+            title = { Text("Επαναφορά δεδομένων Demo;") },
+            text = {
+                Text("Θα διαγραφούν οι δοκιμαστικές αλλαγές σας (νέες κριτικές, αναθέσεις, σημειώσεις, αποφάσεις k-NN και φίλτρα) και θα φορτωθεί ξανά το αρχικό δείγμα 10 καταλυμάτων / 24 κριτικών.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showResetConfirmDialog = false
+                        onResetDemoData()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text("Επαναφορά")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirmDialog = false }) {
+                    Text(stringResource(R.string.cancel_action))
+                }
             }
         )
     }
@@ -256,11 +290,11 @@ private fun ActiveAlertsBannerCard(
 ) {
     val overdueCount = alerts.count { it.kind == CriticalAlertKind.OVERDUE_TASK }
     val lowRatingCount = alerts.count { it.kind == CriticalAlertKind.LOW_RATING }
+    val urgentOnly = alerts.size - overdueCount - lowRatingCount
     val summaryLine = buildList {
-        if (overdueCount > 0) add("$overdueCount εκπρόθεσμες εργασίες")
-        if (lowRatingCount > 0) add("$lowRatingCount χαμηλές βαθμολογίες")
-        val urgentOnly = alerts.size - overdueCount - lowRatingCount
-        if (urgentOnly > 0) add("$urgentOnly επείγοντα χωρίς ανάθεση")
+        if (overdueCount > 0) add(if (overdueCount == 1) "1 εκπρόθεσμη εργασία" else "$overdueCount εκπρόθεσμες εργασίες")
+        if (lowRatingCount > 0) add(if (lowRatingCount == 1) "1 χαμηλή βαθμολογία" else "$lowRatingCount χαμηλές βαθμολογίες")
+        if (urgentOnly > 0) add(if (urgentOnly == 1) "1 επείγον χωρίς ανάθεση" else "$urgentOnly επείγοντα χωρίς ανάθεση")
     }.joinToString(" • ")
 
     Card(
@@ -296,7 +330,7 @@ private fun ActiveAlertsBannerCard(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${alerts.size} κρίσιμες ειδοποιήσεις",
+                    text = if (alerts.size == 1) "1 κρίσιμη ειδοποίηση" else "${alerts.size} κρίσιμες ειδοποιήσεις",
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = SentimentNegative
                 )
@@ -1191,21 +1225,34 @@ private fun UrgentReviewCard(
 private fun EditHotelProfileDialog(
     initialName: String,
     initialLocation: String,
+    singlePropertyNote: String? = null,
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit
 ) {
     var name by remember { mutableStateOf(initialName) }
     var location by remember { mutableStateOf(initialLocation) }
+    val isNameValid = name.trim().isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.hotel_settings_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!singlePropertyNote.isNullOrBlank()) {
+                    Text(
+                        text = singlePropertyNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.hotel_name_label)) },
+                    isError = !isNameValid,
+                    supportingText = if (!isNameValid) {
+                        { Text("Το όνομα δεν μπορεί να είναι κενό.") }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1219,7 +1266,10 @@ private fun EditHotelProfileDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(name, location) }) {
+            Button(
+                onClick = { onSave(name.trim(), location.trim()) },
+                enabled = isNameValid
+            ) {
                 Text(stringResource(R.string.save_action))
             }
         },

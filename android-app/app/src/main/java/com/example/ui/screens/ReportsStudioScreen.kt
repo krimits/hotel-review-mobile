@@ -415,7 +415,7 @@ fun ReportsStudioScreen(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        text = "${bundleState.periodDescription} • ${bundleState.filteredReviewsCount} κριτικές • Μ.Ο. ${bundleState.snapshot.formattedAverageRating}/10",
+                                        text = "${bundleState.periodDescription} • ${if (bundleState.filteredReviewsCount == 1) "1 κριτική" else "${bundleState.filteredReviewsCount} κριτικές"} • Μ.Ο. ${bundleState.snapshot.formattedAverageRating}/10",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -424,6 +424,13 @@ fun ReportsStudioScreen(
                                             text = "Περιλαμβάνει ${bundleState.patternsCount} μοτίβα & ${bundleState.recommendationsCount} προτάσεις ενεργειών",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    if (bundleState.previewTruncated) {
+                                        Text(
+                                            text = "Προεπισκόπηση: πρώτες ${bundleState.pdfPageBitmaps.size} από ${bundleState.totalPdfPages} σελίδες (το PDF περιέχει όλες).",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.error
                                         )
                                     }
                                 }
@@ -606,7 +613,10 @@ fun ReportsStudioScreen(
         DatePickerDialog(
             onDismissRequest = { showDateRangeDialog = false },
             confirmButton = {
+                val hasValidDates = pickerState.selectedStartDateMillis != null &&
+                    pickerState.selectedEndDateMillis != null
                 TextButton(
+                    enabled = hasValidDates,
                     onClick = {
                         onSelectPeriod(
                             ReportPeriod.CUSTOM,

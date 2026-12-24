@@ -269,3 +269,122 @@ test("profile personalization updates avatar initials and live notification togg
   assert.ok(Number(badge.textContent) < initialCount);
 });
 
+
+const seen = (state) => ({ [WELCOME_KEY]: "seen", ...(state ? { [STATE_KEY]: JSON.stringify(state) } : {}) });
+const saved = (page) => JSON.parse(page.window.localStorage.getItem(STATE_KEY));
+const change = (page, selector, value) => {
+  const el = page.document.querySelector(selector);
+  assert.ok(el, `nothing matches ${selector}`);
+  if (el.type === "checkbox") el.checked = value;
+  else el.value = value;
+  el.dispatchEvent(new page.window.Event("change", { bubbles: true }));
+};
+const openReview39 = (page) => {
+  page.click('[data-action="nav"][data-view="reviews"]');
+  page.click('[data-action="review"][data-id="39"]');
+};
+const cardTitle = (page) => page.dialog.querySelector("[data-task-key] .task-title").textContent;
+
+test("a suggested action shows its match, four alternatives and the calculation", () => {
+  const page = openPage({ storage: seen() });
+  openReview39(page);
+  const card = page.dialog.querySelector('[data-task-key="39:maintenance"]');
+  assert.match(card.textContent, /Ταίριασμα \d+%/);
+  assert.equal(card.querySelectorAll(".knn-option").length, 4);
+  assert.match(card.querySelector(".knn-why").textContent, /25 πιο όμοια περιστατικά/);
+  assert.equal(card.querySelectorAll(".knn-neighbour").length, 5);
+});
+
+test("«Δεν ταιριάζει» shows the next option, survives a reload and can be undone", () => {
+  const page = openPage({ storage: seen() });
+  openReview39(page);
+  const first = cardTitle(page);
+  const second = page.dialog.querySelector(".knn-option b").textContent;
+  page.click('#detail-dialog [data-action="reject"]');
+  assert.equal(cardTitle(page), second);
+
+  const again = openPage({ storage: seen(saved(page)) });
+  openReview39(again);
+  assert.equal(cardTitle(again), second);
+  again.click('#detail-dialog [data-action="restore-rejected"]');
+  assert.equal(cardTitle(again), first);
+});
+
+test("an alternative can be approved, after the analysis is confirmed", () => {
+  const page = openPage({ storage: seen() });
+  openReview39(page);
+  const option = () => page.dialog.querySelector(".knn-option");
+  const title = option().querySelector("b").textContent;
+  option().querySelector('[data-action="approve"]').click();
+  assert.match(page.document.getElementById("toast").textContent, /επιβεβαίωσέ/);
+  page.click('#detail-dialog [data-action="confirm-analysis"]');
+  option().querySelector('[data-action="approve"]').click();
+  const task = saved(page).tasks.find((t) => t.key === "39:maintenance");
+  assert.equal(task.title, title);
+});
+
+test("guest presence and the preference in the profile change the proposals", () => {
+  const page = openPage({ storage: seen() });
+  openReview39(page);
+  const list = () => [cardTitle(page), ...[...page.dialog.querySelectorAll(".knn-option b")].map((b) => b.textContent)].join();
+  const before = list();
+  change(page, "#guest-present", true);
+  assert.equal(saved(page).reviews.find((r) => r.id === 39).guestPresent, true);
+  const withGuest = list();
+  assert.notEqual(withGuest, before);
+
+  page.click('#detail-dialog [data-action="close-dialog"]');
+  page.click('[data-action="nav"][data-view="profile"]');
+  page.document.getElementById("profile-goal").value = "fast";
+  page.document.getElementById("profile-form").dispatchEvent(
+    new page.window.Event("submit", { bubbles: true, cancelable: true }),
+  );
+  assert.equal(saved(page).profile.managerGoal, "fast");
+  openReview39(page);
+  assert.notEqual(list(), withGuest);
+});
+
+test("the test screen shows five proposals and reacts to the guest question and the rating", () => {
+  const page = openPage({ storage: seen() });
+  page.click('[data-action="nav"][data-view="lab"]');
+  page.click('[data-action="sample"][data-value="pending"]');
+  const list = () => [...page.document.querySelectorAll("#lab-result .knn-title")].map((b) => b.textContent);
+  assert.equal(list().length, 5);
+  const before = list().join();
+  change(page, "#lab-guest", true);
+  assert.notEqual(list().join(), before);
+  assert.equal(page.document.getElementById("lab-guest").checked, true);
+  change(page, "#lab-rating", "1");
+  assert.equal(page.document.getElementById("lab-rating").value, "1");
+  change(page, "#lab-property", "p9");
+  assert.equal(page.document.getElementById("lab-property").value, "p9");
+  page.click('[data-action="add-lab"]');
+  const added = saved(page).reviews.at(-1);
+  assert.deepEqual([added.guestPresent, added.stars, added.p], [true, 1, "p9"]);
+});
+
+test("plan weights and limits survive a reload", () => {
+  const page = openPage({ storage: seen() });
+  page.click('[data-action="nav"][data-view="tasks"]');
+  change(page, "#plan-time", "60");
+  change(page, "#plan-budget", "25");
+  const range = page.document.getElementById("weight-severity");
+  range.value = "2";
+  range.dispatchEvent(new page.window.Event("input", { bubbles: true }));
+  const again = openPage({ storage: seen(saved(page)) });
+  again.click('[data-action="nav"][data-view="tasks"]');
+  const value = (id) => again.document.getElementById(id).value;
+  assert.deepEqual([value("plan-time"), value("plan-budget"), value("weight-severity")], ["60", "25", "2"]);
+});
+
+test("a complaint without a clear topic asks for a person's check", () => {
+  const page = openPage({ storage: seen() });
+  page.click('[data-action="nav"][data-view="lab"]');
+  page.document.getElementById("lab-input").value = "Terrible.";
+  page.document.getElementById("lab-form").dispatchEvent(
+    new page.window.Event("submit", { bubbles: true, cancelable: true }),
+  );
+  const text = page.document.getElementById("lab-result").textContent;
+  assert.match(text, /Χρειάζεται έλεγχος/);
+  assert.match(text, /«Terrible\.»/);
+});

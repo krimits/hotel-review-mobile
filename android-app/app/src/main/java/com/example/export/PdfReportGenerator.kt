@@ -39,7 +39,8 @@ data class ReportMetadata(
 
 data class GeneratedPdfBundle(
     val pdfFile: File,
-    val previewBitmaps: List<Bitmap>
+    val previewBitmaps: List<Bitmap>,
+    val totalPages: Int = previewBitmaps.size
 )
 
 object PdfReportGenerator {
@@ -80,7 +81,8 @@ object PdfReportGenerator {
         recommendations: List<RecommendedAction> = emptyList(),
         reviewPropertyMap: Map<String, String> = emptyMap(),
         assignedTasks: List<AssignedActionTask> = emptyList(),
-        previewScale: Float = 1.5f
+        previewScale: Float = 1.5f,
+        includePatternsAndActions: Boolean = true
     ): GeneratedPdfBundle {
         outputFile.parentFile?.mkdirs()
         val pageDrawers = buildPageDrawers(
@@ -91,7 +93,8 @@ object PdfReportGenerator {
             patterns = patterns,
             recommendations = recommendations,
             reviewPropertyMap = reviewPropertyMap,
-            assignedTasks = assignedTasks
+            assignedTasks = assignedTasks,
+            includePatternsAndActions = includePatternsAndActions
         )
 
         // 1. Write native vector multi-page A4 PDF
@@ -113,7 +116,11 @@ object PdfReportGenerator {
 
         // 2. Render crisp low-footprint RGB_565 page bitmaps for fast in-app preview
         val bitmaps = renderPreviewBitmapsFromDrawers(pageDrawers, previewScale)
-        return GeneratedPdfBundle(pdfFile = outputFile, previewBitmaps = bitmaps)
+        return GeneratedPdfBundle(
+            pdfFile = outputFile,
+            previewBitmaps = bitmaps,
+            totalPages = pageDrawers.size
+        )
     }
 
     fun renderPreviewBitmapsOnly(
@@ -125,7 +132,8 @@ object PdfReportGenerator {
         recommendations: List<RecommendedAction> = emptyList(),
         reviewPropertyMap: Map<String, String> = emptyMap(),
         assignedTasks: List<AssignedActionTask> = emptyList(),
-        scale: Int = 1
+        scale: Int = 1,
+        includePatternsAndActions: Boolean = true
     ): List<Bitmap> {
         val pageDrawers = buildPageDrawers(
             context = context,
@@ -135,7 +143,8 @@ object PdfReportGenerator {
             patterns = patterns,
             recommendations = recommendations,
             reviewPropertyMap = reviewPropertyMap,
-            assignedTasks = assignedTasks
+            assignedTasks = assignedTasks,
+            includePatternsAndActions = includePatternsAndActions
         )
         return renderPreviewBitmapsFromDrawers(pageDrawers, scale.toFloat())
     }
@@ -170,7 +179,8 @@ object PdfReportGenerator {
         patterns: List<TopicPatternSignal>,
         recommendations: List<RecommendedAction>,
         reviewPropertyMap: Map<String, String>,
-        assignedTasks: List<AssignedActionTask>
+        assignedTasks: List<AssignedActionTask>,
+        includePatternsAndActions: Boolean = true
     ): List<(Canvas) -> Unit> {
         val headingFace = runCatching {
             ResourcesCompat.getFont(context, R.font.manrope)
@@ -188,7 +198,8 @@ object PdfReportGenerator {
         val dateTimeFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.forLanguageTag("el-GR"))
         val generatedDateText = dateTimeFormat.format(Date(metadata.generatedAtMillis))
 
-        val includePatternsActionsPage = patterns.isNotEmpty() || recommendations.isNotEmpty() || assignedTasks.isNotEmpty()
+        val includePatternsActionsPage = includePatternsAndActions &&
+            (patterns.isNotEmpty() || recommendations.isNotEmpty() || assignedTasks.isNotEmpty())
 
         // Paginate review rows ahead of time so total page count is exact
         val contentWidth = PAGE_WIDTH - 2 * MARGIN
@@ -408,7 +419,14 @@ object PdfReportGenerator {
                     p.rateChangePoints > 0 -> "+${p.rateChangePoints} μ.π."
                     else -> "${p.rateChangePoints} μ.π."
                 }
-                val excerpt = p.evidence.firstOrNull()?.quote?.take(34)?.let { "«$it…»" } ?: "—"
+                val rawQuote = p.evidence.firstOrNull()?.quote?.trim().orEmpty()
+                val excerpt = if (rawQuote.isEmpty()) {
+                    "—"
+                } else if (rawQuote.length > 34) {
+                    "«${rawQuote.take(34)}…»"
+                } else {
+                    "«$rawQuote»"
+                }
                 canvas.drawText(p.aspect.labelEl.take(20), MARGIN + 8f, y + 16f, cellBoldPaint)
                 canvas.drawText("${p.negativeCount} / ${p.totalMentions} (${p.negativeRatePercent}%)", MARGIN + contentWidth * 0.25f, y + 16f, cellBodyPaint)
                 canvas.drawText("${p.propertyCount}", MARGIN + contentWidth * 0.45f, y + 16f, cellBoldPaint)
@@ -919,7 +937,7 @@ object PdfReportGenerator {
 
         canvas.drawText(review.guestName.take(18), MARGIN + 6f, y + 14f, boldCell)
         canvas.drawText(propertyName.take(20), MARGIN + 6f, y + 25f, smallCell)
-        canvas.drawText("$dateStr • ${review.sourceEnum.labelEl.take(10)}", MARGIN + 6f, y + 36f, smallCell)
+        canvas.drawText("$dateStr • ${review.sourceEnum.labelEl.take(16)}", MARGIN + 6f, y + 36f, smallCell)
 
         val ratingStr = String.format(Locale.US, "%.1f", review.rating)
         canvas.drawText("$ratingStr/10", MARGIN + contentWidth * 0.25f, y + 15f, boldCell)
@@ -970,8 +988,9 @@ object PdfReportGenerator {
             textSize = 8f
             color = colorTextSecondary
         }
+        val safeHotel = if (hotelName.length > 44) "${hotelName.take(43)}…" else hotelName
         canvas.drawText(
-            "$hotelName • Αναφορά Απόδοσης Hotel Pulse",
+            "$safeHotel • Αναφορά Απόδοσης Hotel Pulse",
             MARGIN,
             PAGE_HEIGHT - 16f,
             footerPaint

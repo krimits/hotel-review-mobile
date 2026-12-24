@@ -16,6 +16,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ml-tests:
+    name: ML Data & k-NN Model Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install ML dependencies
+        run: python -m pip install -r ml/requirements.txt
+
+      - name: Run ML unit tests
+        run: python -m unittest discover -s ml/tests -v
+
   web-mockup-tests:
     name: Web Mockup Tests
     runs-on: ubuntu-latest
@@ -39,6 +57,7 @@ jobs:
 
   android-apk:
     name: Android Unit Tests & Debug APK
+    needs: [ml-tests, web-mockup-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -134,9 +153,14 @@ jobs:
             "- **Web Mockup Online (GitHub Pages):** https://krimits.github.io/hotel-review-mobile/" \
             "- **Commit:** \`${GITHUB_SHA}\`" \
             > "$NOTES_FILE"
+          if [ "$TAG" = "latest" ]; then
+            LATEST_FLAG="--latest"
+          else
+            LATEST_FLAG=""
+          fi
           if gh release view "$TAG" -R "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/hotel-pulse-debug.apk -R "${GITHUB_REPOSITORY}" --clobber
-            gh release edit "$TAG" -R "${GITHUB_REPOSITORY}" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+            gh release edit "$TAG" -R "${GITHUB_REPOSITORY}" --title "$TITLE" --notes-file "$NOTES_FILE" $LATEST_FLAG
           else
-            gh release create "$TAG" dist/hotel-pulse-debug.apk -R "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --title "$TITLE" --notes-file "$NOTES_FILE" --latest
+            gh release create "$TAG" dist/hotel-pulse-debug.apk -R "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" --title "$TITLE" --notes-file "$NOTES_FILE" $LATEST_FLAG
           fi

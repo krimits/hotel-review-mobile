@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.OperationalSnapshot
 import com.example.data.OperationalStateStore
 import com.example.domain.HostPulseEngine
+import com.example.domain.KnnRecommender
 import com.example.export.ExcelReportGenerator
 import com.example.export.PdfReportGenerator
 import com.example.export.ReportMetadata
@@ -16,6 +17,7 @@ import com.example.model.HotelAnalyticsSnapshot
 import com.example.model.HotelDepartment
 import com.example.model.HotelProperty
 import com.example.model.HotelReview
+import com.example.model.ManagerGoal
 import com.example.model.PlanLimits
 import com.example.model.PriorityWeights
 import com.example.model.ReportFilterConfig
@@ -30,6 +32,8 @@ import com.example.viewmodel.ReviewsUiState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,6 +44,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.util.zip.ZipFile
 import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -572,5 +577,205 @@ class ExampleRobolectricTest {
         vm2.resetDemoData()
         assertTrue("Resetting demo data must preserve welcome guide seen status", vm2.hasSeenWelcomeGuide.value)
         assertTrue(store2.hasSeenWelcomeGuide())
+    }
+
+    private fun resolveRepoFile(relativePath: String): File {
+        val candidates = listOf(
+            File(relativePath),
+            File("../../$relativePath"),
+            File("../$relativePath")
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate $relativePath from cwd=${File(".").absolutePath}")
+    }
+
+    @Test
+    fun `knn model matches Python and Web on all 50 golden cases`() {
+        val modelText = resolveRepoFile("android-app/app/src/main/assets/knn_model.json").readText(Charsets.UTF_8)
+        val trainedText = resolveRepoFile("ml/model/knn_model.json").readText(Charsets.UTF_8)
+        assertEquals("Android asset must match trained ml/model/knn_model.json", trainedText.trim(), modelText.trim())
+
+        val model = KnnRecommender.fromJson(modelText)
+        val golden = JSONArray(resolveRepoFile("ml/model/golden_cases.json").readText(Charsets.UTF_8))
+        assertEquals(50, golden.length())
+
+        for (i in 0 until golden.length()) {
+            val g = golden.getJSONObject(i)
+            val category = g.getString("category")
+            val profArr = g.getJSONArray("profile")
+            val profile = IntArray(profArr.length()) { j -> profArr.getInt(j) }
+            val result = model.recommend(category, profile)
+
+            val expectedNeighbours = g.getJSONArray("neighbours")
+            assertEquals("Neighbour count mismatch on case $i", expectedNeighbours.length(), result.neighbours.size)
+            for (j in 0 until expectedNeighbours.length()) {
+                val exp = expectedNeighbours.getJSONArray(j)
+                assertEquals("Neighbour index mismatch at case $i/$j", exp.getInt(0), result.neighbours[j].index)
+                assertEquals("Neighbour weight mismatch at case $i/$j", exp.getInt(1), result.neighbours[j].weight)
+            }
+
+            val expectedTop5 = g.getJSONArray("top5")
+            val actualTop5 = result.actions.take(5)
+            assertEquals(5, actualTop5.size)
+            for (j in 0 until expectedTop5.length()) {
+                val exp = expectedTop5.getJSONArray(j)
+                assertEquals("Top5 action mismatch at case $i/$j", exp.getString(0), actualTop5[j].id)
+                assertTrue(
+                    "Top5 probability mismatch at case $i/$j",
+                    abs(exp.getDouble(1) - actualTop5[j].probability) < 1e-9
+                )
+                assertEquals("Top5 votes mismatch at case $i/$j", exp.getInt(2), actualTop5[j].votes)
+            }
+        }
+    }
+
+    @Test
+    fun `web and Android share all 25 analysis cases`() {
+        val cases = JSONArray(resolveRepoFile("tests/analysis_cases.json").readText(Charsets.UTF_8))
+        assertEquals(25, cases.length())
+        for (i in 0 until cases.length()) {
+            val c = cases.getJSONObject(i)
+            val text = c.getString("text")
+            val analysis = HostPulseEngine.analyzeReviewText(text)
+            val expPending = c.getJSONArray("pending")
+            assertEquals("Pending count mismatch for: $text", expPending.length(), analysis.pendingIssues.size)
+            for (j in 0 until expPending.length()) {
+                val item = expPending.getJSONArray(j)
+                assertEquals("Category mismatch for: $text", item.getString(0), analysis.pendingIssues[j].category.name.lowercase())
+                assertEquals("Severity mismatch for: $text", item.getInt(1), analysis.pendingIssues[j].severity)
+            }
+            if (c.has("triage")) {
+                assertEquals("Triage mismatch for: $text", c.getString("triage"), analysis.triageCategory.name.lowercase())
+            }
+        }
+    }
+
+    @Test
+    fun `knn recommender responds to guestPresent managerGoal reject restore and persists`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scopeKey = "test_knn_vm_${System.nanoTime()}"
+        val store = OperationalStateStore(context, scopeKey)
+        store.clear()
+        val modelText = resolveRepoFile("android-app/app/src/main/assets/knn_model.json").readText(Charsets.UTF_8)
+        val model = KnnRecommender.fromJson(modelText)
+
+        val vm = HotelPulseViewModel(
+            repository = null,
+            aiService = null,
+            operationalStore = store,
+            currentUserId = "demo",
+            isDemoMode = true,
+            knnModel = model
+        )
+        val nowMillis = System.currentTimeMillis()
+        val reviews = vm.operationalState.value.demoReviews.orEmpty()
+        val propMap = vm.operationalState.value.reviewPropertyMap
+        val targetReview = reviews.first { HostPulseEngine.analyzeReviewText(it.reviewText).pendingIssues.isNotEmpty() }
+
+        fun recsForTarget() = HostPulseEngine.buildRecommendations(
+            reviews = reviews,
+            reviewPropertyMap = propMap,
+            selectedPropertyId = HotelProperty.ALL_ID,
+            assignedTasks = emptyList(),
+            checkedReviewIds = emptySet(),
+            weights = PriorityWeights(),
+            limits = PlanLimits(),
+            nowMillis = nowMillis,
+            knnModel = model,
+            guestPresentMap = vm.operationalState.value.guestPresentMap,
+            managerGoal = vm.operationalState.value.managerGoal,
+            decisions = vm.operationalState.value.decisions
+        ).first { it.reviewId == targetReview.id }
+
+        val initial = recsForTarget()
+        assertEquals(5, initial.options.size)
+        val initialTopId = initial.actionId
+
+        assertTrue(vm.rejectAction(initial, initialTopId))
+        val afterReject = recsForTarget()
+        assertEquals(initial.options[1].actionId, afterReject.actionId)
+        assertTrue(initialTopId in afterReject.rejectedActionIds)
+
+        assertTrue(vm.restoreRejected(initial.key))
+        assertEquals(initialTopId, recsForTarget().actionId)
+
+        vm.setGuestPresent(targetReview.id, true)
+        vm.setManagerGoal(ManagerGoal.FAST)
+        assertTrue(vm.operationalState.value.guestPresentMap[targetReview.id] == true)
+        assertEquals(ManagerGoal.FAST, vm.operationalState.value.managerGoal)
+        val reloaded = store.load()
+        assertEquals(ManagerGoal.FAST, reloaded.managerGoal)
+        assertTrue(reloaded.guestPresentMap[targetReview.id] == true)
+    }
+
+    @Test
+    fun `step 4 regression checks cover leaks contractions unresolved clean noun formal reply and report toggle`() {
+        val leakEl = HostPulseEngine.analyzeReviewText("Υπήρχε διαρροή νερού στο μπάνιο.")
+        assertEquals(ReviewTriageCategory.REAL_PENDING, leakEl.triageCategory)
+        val leakEn = HostPulseEngine.analyzeReviewText("Water leak in the bathroom.")
+        assertEquals(ReviewTriageCategory.REAL_PENDING, leakEn.triageCategory)
+
+        val notRepaired = HostPulseEngine.analyzeReviewText("Ο κλιματισμός ήταν χαλασμένος, αλλά δεν αποκαταστάθηκε.")
+        assertEquals(ReviewTriageCategory.REAL_PENDING, notRepaired.triageCategory)
+        val unresolvedEn = HostPulseEngine.analyzeReviewText("The WiFi issue is unresolved.")
+        assertEquals(ReviewTriageCategory.REAL_PENDING, unresolvedEn.triageCategory)
+
+        val realMold = HostPulseEngine.analyzeReviewText("Θα ήθελα να επισημάνω ότι το μπάνιο είχε μούχλα.")
+        assertEquals(ReviewTriageCategory.REAL_PENDING, realMold.triageCategory)
+        assertEquals(3, realMold.pendingIssues.first().severity)
+
+        val cleanNoun = HostPulseEngine.analyzeReviewText("Απαράδεκτη καθαριότητα.")
+        assertEquals(
+            com.example.model.AspectSentimentKind.NEGATIVE,
+            cleanNoun.aspects.first { it.category == ActionCategory.CLEAN }.sentiment
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val scopeKey = "test_step4_${System.nanoTime()}"
+        val store = OperationalStateStore(context, scopeKey)
+        store.clear()
+        val vm = HotelPulseViewModel(
+            repository = null,
+            aiService = null,
+            operationalStore = store,
+            currentUserId = "demo",
+            isDemoMode = true
+        )
+        val sampleReview = vm.operationalState.value.demoReviews!!.first()
+        vm.regenerateReplyForReview(sampleReview, formalTone = true)
+        val formalReply = vm.operationalState.value.demoReviews!!.first { it.id == sampleReview.id }.suggestedReply
+        assertFalse("Formal reply must not duplicate greeting: $formalReply", formalReply.contains("Αγαπητέ/ή"))
+
+        // Report toggle includePatternsAndActions = false must suppress Page 2 / Sheet 2 even with assigned tasks
+        val nowMillis = 1795000000000L
+        val bundles = SeedReviewsProvider.buildMultiPropertySeedBundles("demo", nowMillis)
+        val reviews = bundles.map { it.review }
+        val propMap = bundles.associate { it.review.id to it.propertyId }
+        val snap = HotelAnalyticsSnapshot.fromReviews(reviews)
+        val meta = ReportMetadata("Test Hotel", "Αθήνα", "Όλες", nowMillis, "Summary")
+        val tasks = vm.operationalState.value.assignedTasks
+        val tempDir = File(context.cacheDir, "test_step4_reports").apply { mkdirs() }
+        val xlsxNoPat = File(tempDir, "no_patterns.xlsx")
+        val preview = ExcelReportGenerator.generateExcelWorkbook(
+            outputFile = xlsxNoPat,
+            metadata = meta,
+            snapshot = snap,
+            reviews = reviews,
+            assignedTasks = tasks,
+            includePatternsAndActions = false
+        )
+        assertEquals("Sheet 2 must be omitted when includePatternsAndActions=false", 2, preview.sheets.size)
+        ZipFile(xlsxNoPat).use { zip ->
+            val stylesXml = zip.getInputStream(zip.getEntry("xl/styles.xml")!!).bufferedReader(Charsets.UTF_8).readText()
+            assertTrue("Percentage numFmtId 164 must be present", stylesXml.contains("numFmtId=\"164\""))
+        }
+
+        // Corrupt JSON warning flag
+        val prefs = context.getSharedPreferences("hotel_pulse_ops_corrupt_test", Context.MODE_PRIVATE)
+        prefs.edit().putString("ops_snapshot_v2", "{not-valid-json").commit()
+        val corruptStore = OperationalStateStore(context, "corrupt_test")
+        corruptStore.load()
+        assertTrue("Corrupted snapshot must trigger warning flag", corruptStore.consumeCorruptDataWarning())
+        assertFalse("Warning flag must clear after consumption", corruptStore.consumeCorruptDataWarning())
     }
 }

@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.model.ActionCategory
+import com.example.model.ActionOption
 import com.example.model.ActionTaskStatus
 import com.example.model.AlertRulesConfig
 import com.example.model.AspectSentimentKind
@@ -9,6 +10,8 @@ import com.example.model.CriticalAlertKind
 import com.example.model.DailyActionPlan
 import com.example.model.HotelProperty
 import com.example.model.HotelReview
+import com.example.model.ManagerDecision
+import com.example.model.ManagerGoal
 import com.example.model.OperationalAlert
 import com.example.model.PatternEvidenceItem
 import com.example.model.PlanLimits
@@ -45,13 +48,27 @@ object HostPulseEngine {
     private val CONTRACTION_REGEX = Regex(
         "\\b(?:wasn't|isn't|aren't|weren't|doesn't|didn't|don't|can't|won't|couldn't|wouldn't|shouldn't|haven't|hasn't|hadn't)\\b"
     )
+    private val AC_SLASH_REGEX = Regex("(^|[^a-z])a/c(?![a-z])")
+    private val OTI_COMMA_REGEX = Regex("(^|\\s)(ό|ο),τι(?=\\s|$|[.!?;])", RegexOption.IGNORE_CASE)
+    private val DECIMAL_COMMA_REGEX = Regex("(\\d),(\\d)")
     private val TOKEN_REGEX = Regex("[a-zα-ω]+")
     private val SENTENCE_REGEX = Regex("[^.!?;\\n]+[.!?;]?")
     private val CLAUSE_SPLIT_REGEX = Regex(",|\\s+(?:αλλά|αλλα|όμως|ομως|και|but|however|and)\\s+", RegexOption.IGNORE_CASE)
 
-    // Guard against Greek prefix false positives (e.g. «πάλι» != «παλιό», «ακριβώς» != «ακριβό»)
+    // Guard against Greek prefix false positives (e.g. «πάλι» != «παλιό», «ακριβώς» != «ακριβό»,
+    // «Καλαμπάκα» != «καλό», «οκτώ» != «οκ», «τελείωσε» != «τέλειο», «καθαριότητα» != «καθαρό»)
     private val EXACT_LEXICON_EXCLUSIONS = setOf("παλι", "ακριβωσ")
     private val PREFIX_LEXICON_EXCLUSIONS = listOf("αργοτερ", "αργι", "αργολιδ", "κρυμμεν", "κρυφ")
+    private val CLEAN_NOUN_PREFIXES = listOf("καθαριοτητ", "καθαρισμ")
+    private val POSITIVE_EXTRA_EXCLUSIONS = mapOf(
+        "καλ" to listOf("καλαμπακ"),
+        "οκ" to listOf("οκτω", "οκτα"),
+        "τελει" to listOf("τελειωσ", "τελειων", "τελειωμ"),
+        "καθαρ" to CLEAN_NOUN_PREFIXES
+    )
+    private val COLD_DRINK_REGEX = Regex(
+        "^(?:beer|drink|wine|beverage|cocktail|lemonade|μπυρ|μπιρ|κρασ|αναψυκτικ|ποτ(?:ο|α|ων)$)"
+    )
 
     private fun isExcludedFromStem(word: String, stem: String): Boolean {
         if (word in EXACT_LEXICON_EXCLUSIONS && (stem == "παλι" || stem == "ακριβ")) return true
@@ -59,36 +76,43 @@ object HostPulseEngine {
         return false
     }
 
+    private fun isExcludedFromPositiveStem(word: String, stem: String): Boolean {
+        val prefixes = POSITIVE_EXTRA_EXCLUSIONS[stem] ?: return false
+        return prefixes.any { word.startsWith(it) }
+    }
+
     private val HYPOTHETICAL_REGEX = Regex(
-        "(?:θα (?:ηθελα|προτιμουσα|μπορουσε)|would (?:like|prefer)|if .* (?:break|fail)|αν (?:χαλασει|σπασει)|υποθετικ)"
+        "(?:θα\\s+(?:ηθελα(?!\\s+να\\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\\s+(?:like|prefer)(?!\\s+to\\s+(?:report|mention|point\\s+out))|\\bif\\s+(?:it|something|anything|the\\s+\\w+)\\s+(?:ever\\s+)?(?:break|fail)|αν\\s+(?:χαλασει|σπασει)|υποθετικ)"
     )
     private val RESOLVED_REGEX = Regex(
-        "(?:διορθωθηκε|επισκευαστηκε|αποκατασταθηκε|λυθηκε|το εφτιαξαν|resolved|was fixed|was repaired)"
+        "(?:διορθωθηκε|επισκευαστηκε|αποκατασταθηκε|λυθηκε|το εφτιαξαν|\\bresolved\\b|was fixed|was repaired)"
     )
     private val NOT_RESOLVED_REGEX = Regex(
-        "(?:δεν|not|χωρισ).{0,18}(?:διορθω|επισκευ|λυθη|fixed|resolved)"
+        "(?:\\bunresolved\\b|(?:δεν|not|never|χωρισ).{0,24}(?:διορθω|επισκευ|αποκατασταθ|εφτιαξ|λυθη|fixed|repaired|resolved))"
     )
     private val BACKREF_ISSUE_REGEX = Regex("(?:το προβλημα|το θεμα|the issue|the problem)")
     private val NON_FUNCTIONAL_REGEX = Regex(
-        "(?:δεν λειτουργ|δεν δουλευ|not working|does not work|no hot water|χωρισ ζεστο νερο|κρυο νερο)"
+        "(?:δεν λειτουργ|δεν δουλευ|not\\s+work|stopped working|no hot water|χωρισ ζεστο νερο|τελειωσ(?:ε|αν)\\s+το\\s+ζεστο\\s+νερο|ran out of hot water|κρυο νερο|cold water)"
     )
     private val URGENT_REGEX = Regex(
-        "(?:μουχλ|μοχλ|filthy|mold|ζεστο νερο|κρυο νερο|hot water|κλιματισ|air condition|aircon|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|not working)"
+        "(?:μουχλ|filthy|mold|κατσαριδ|κοριοι|κοριουσ|cockroach|bed ?bug|ζεστο νερο|κρυο νερο|hot water|cold water|κλιματισ|air condition|aircon|(?:^|[^a-z])ac(?![a-z])|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|δεν δουλευ|not\\s+work|stopped working)"
     )
 
     private val CATEGORY_KEYWORDS: Map<ActionCategory, List<String>> = mapOf(
         ActionCategory.CLEAN to listOf(
-            "πεντακαθ", "καθαρ", "βρωμ", "μουχλ", "μοχλ", "πετσετ", "σεντον", "σκον", "ακαταστατ",
+            "πεντακαθ", "καθαρ", "βρωμ", "μουχλ", "πετσετ", "σεντον", "σκον", "ακαταστατ",
+            "κατσαριδ", "κοριοι", "κοριουσ", "λεκεδ", "unclean", "cockroach", "bedbug", "bed bug", "stain",
             "clean", "dirty", "filthy", "mold", "towel"
         ),
         ActionCategory.MAINTENANCE to listOf(
             "κλιματισ", "χαλασ", "σπασ", "ψυγει", "θερμαν", "διαρρο", "ζεστο νερο", "κρυο νερο",
+            "ασανσερ", "ανελκυστηρ", "=ac", "elevator", "cold water",
             "wifi", "wi-fi", "air condition", "aircon", "broken", "hot water", "heating", "leak", "not working"
         ),
         ActionCategory.STAFF to listOf(
             "προσωπικ", "ρεσεψιον", "υποδοχ", "αγεν", "ευγεν", "φιλικ", "φιλοξεν", "οικοδεσποτ",
             "ιδιοκτητ", "check-in", "check in", "check-out", "check out", "τηλεφων",
-            "staff", "reception", "host", "rude", "service"
+            "unfriendly", "unhelpful", "staff", "reception", "host", "rude", "service"
         ),
         ActionCategory.FOOD to listOf(
             "πρωιν", "φαγητ", "μπουφε", "μπαρ", "εστιατ", "breakfast", "food", "buffet", "restaurant"
@@ -98,7 +122,7 @@ object HostPulseEngine {
         ),
         ActionCategory.ROOM to listOf(
             "δωματι", "κρεβατ", "μπανι", "ντουσ", "χωρο", "στρωμα", "ανετ", "μπαλκον", "κλεισουρ",
-            "room", "bed", "bathroom", "shower", "mattress"
+            "room", "bed", "bathroom", "shower", "mattress", "balcon"
         ),
         ActionCategory.VALUE to listOf(
             "τιμ", "κοστ", "ακριβ", "πανακριβ", "οικονομικ", "αξια", "αξιζ",
@@ -109,7 +133,7 @@ object HostPulseEngine {
             "location", "beach", "station", "far away"
         ),
         ActionCategory.AMENITIES to listOf(
-            "πισιν", "παρκιν", "parking", "κουζιν", "σαουνα", "γυμναστ", "pool", "kitchen", "facilit"
+            "πισιν", "παροχ", "παρκιν", "parking", "κουζιν", "σαουνα", "γυμναστ", "pool", "kitchen", "facilit"
         )
     )
 
@@ -122,14 +146,15 @@ object HostPulseEngine {
         "προσεγμεν" to 2.0, "ησυχ" to 2.0, "πλουσι" to 1.5, "νοστιμ" to 1.5,
         "φρεσκ" to 1.5, "λογικ" to 1.0, "εξοπλισμεν" to 1.5, "καλ" to 1.3,
         "ζεστ" to 1.0, "γρηγορ" to 1.5, "οκ" to 0.5,
-        "excellent" to 3.0, "perfect" to 3.0, "spotless" to 3.0, "clean" to 2.0,
+        "love" to 2.5, "excellent" to 3.0, "perfect" to 3.0, "spotless" to 3.0, "clean" to 2.0,
         "comfortable" to 2.0, "helpful" to 2.0, "friendly" to 2.0, "great" to 2.5,
         "amazing" to 3.0, "quiet" to 2.0, "good" to 1.5, "delicious" to 2.0
     )
 
     private val NEGATIVE_LEXICON: List<Pair<String, Double>> = listOf(
-        "απαραδεκτ" to -3.0, "βρωμ" to -3.0, "μουχλ" to -3.0, "μοχλ" to -3.0,
+        "απαραδεκτ" to -3.0, "βρωμ" to -3.0, "μουχλ" to -3.0,
         "αγεν" to -2.5, "αθλι" to -3.0, "χαλασ" to -2.5, "σπασ" to -2.5,
+        "διαρρο" to -2.5, "βλαβ" to -2.5, "ζημι" to -2.0, "μυρωδ" to -2.0,
         "δυσλειτουργ" to -2.5, "θορυβ" to -2.0, "ακαταστατ" to -2.5, "καθυστερ" to -2.0,
         "πανακριβ" to -2.5, "ακριβ" to -1.5, "μετρι" to -1.0, "αδυναμ" to -1.5,
         "αβολ" to -2.0, "απογοητευ" to -2.5, "παλι" to -1.0, "κρυ" to -1.5,
@@ -137,13 +162,21 @@ object HostPulseEngine {
         "λιγοστ" to -1.0, "λιτ" to -1.0, "θολ" to -1.5, "σκοτειν" to -1.5,
         "περιορισμεν" to -1.0, "ελειπ" to -1.5, "ενοχλ" to -2.0, "επαναλαμβανομεν" to -1.0,
         "κουραζ" to -1.0, "κακ" to -2.0, "κλεισουρ" to -1.8,
-        "dirty" to -3.0, "filthy" to -3.0, "mold" to -3.0, "broken" to -2.5,
+        "κατσαριδ" to -3.0, "κοριοι" to -3.0, "κοριουσ" to -3.0, "λεκεδ" to -2.0,
+        "απαισι" to -3.0, "ασχημ" to -2.0, "χειροτερ" to -2.5,
+        "dirty" to -3.0, "filthy" to -3.0, "mold" to -3.0, "broken" to -2.5, "leak" to -2.5,
         "rude" to -2.5, "terrible" to -3.0, "awful" to -3.0, "noisy" to -2.0,
         "noise" to -2.0, "expensive" to -1.5, "overpriced" to -2.0, "cold" to -1.5,
-        "slow" to -1.5, "bad" to -2.0, "poor" to -2.0
+        "slow" to -1.5, "bad" to -2.0, "poor" to -2.0,
+        "uncomfortable" to -2.0, "unfriendly" to -2.5, "unhelpful" to -2.5, "unclean" to -3.0,
+        "cockroach" to -3.0, "bedbug" to -3.0, "bug" to -2.5, "stain" to -2.0,
+        "disgusting" to -3.0, "horrible" to -3.0, "worst" to -3.0, "disappoint" to -2.5,
+        "unresolved" to -2.5
     )
 
-    private val NEGATORS = setOf("δεν", "οχι", "μη", "not", "no", "never", "χωρισ")
+    private val NEGATORS = setOf(
+        "δεν", "οχι", "μη", "καθολου", "κανενα", "καμια", "not", "no", "never", "χωρισ"
+    )
     private val INTENSIFIERS = mapOf(
         "πολυ" to 1.4, "υπερβολικα" to 1.6, "τελειωσ" to 1.5,
         "λιγο" to 0.7, "very" to 1.4, "extremely" to 1.6
@@ -162,7 +195,8 @@ object HostPulseEngine {
         val noAccents = DIACRITICS_REGEX.replace(decomposed, "")
             .replace('ς', 'σ')
             .replace('’', '\'')
-        return CONTRACTION_REGEX.replace(noAccents, " not ")
+        val expanded = CONTRACTION_REGEX.replace(noAccents, " not ")
+        return AC_SLASH_REGEX.replace(expanded, "$1ac")
     }
 
     fun accentInsensitiveContains(haystack: String, query: String): Boolean {
@@ -185,10 +219,10 @@ object HostPulseEngine {
         return ActionCategory.entries.filter { cat ->
             val keys = CATEGORY_KEYWORDS[cat].orEmpty()
             keys.any { k ->
-                if (k.contains(' ') || k.contains('-')) {
-                    normalized.contains(k)
-                } else {
-                    words.any { w -> w.startsWith(k) && !isExcludedFromStem(w, k) }
+                when {
+                    k.contains(' ') || k.contains('-') -> normalized.contains(k)
+                    k.startsWith('=') -> words.contains(k.drop(1))
+                    else -> words.any { w -> w.startsWith(k) && !isExcludedFromStem(w, k) }
                 }
             }
         }
@@ -204,9 +238,22 @@ object HostPulseEngine {
             val entry = NEGATIVE_LEXICON.firstOrNull { (stem, _) ->
                 word.startsWith(stem) && !isExcludedFromStem(word, stem)
             }
-                ?: POSITIVE_LEXICON.firstOrNull { (stem, _) -> word.startsWith(stem) }
+                ?: POSITIVE_LEXICON.firstOrNull { (stem, _) ->
+                    word.startsWith(stem) && !isExcludedFromPositiveStem(word, stem)
+                }
                 ?: continue
+            if ((entry.first == "cold" || entry.first == "κρυ") &&
+                COLD_DRINK_REGEX.containsMatchIn(words.getOrNull(i + 1).orEmpty())
+            ) {
+                continue
+            }
             val prevWindow = words.subList(max(0, i - 3), i)
+            if (entry.first == "ζεστ" &&
+                words.getOrNull(i + 1).orEmpty().startsWith("νερ") &&
+                prevWindow.any { it.startsWith("τελειωσ") }
+            ) {
+                continue
+            }
             val negated = prevWindow.any { it in NEGATORS }
             val intensity = prevWindow.mapNotNull { INTENSIFIERS[it] }.lastOrNull() ?: 1.0
             values.add(entry.second * intensity * if (negated) -0.9 else 1.0)
@@ -227,8 +274,12 @@ object HostPulseEngine {
 
         for (sentence in sentences) {
             val sentenceStartIdx = clauses.size
-            val chunks = sentence.split(CLAUSE_SPLIT_REGEX)
-                .map { it.trim() }
+            val protectedSentence = DECIMAL_COMMA_REGEX.replace(
+                OTI_COMMA_REGEX.replace(sentence, "$1$2\u0000τι"),
+                "$1\u0000$2"
+            )
+            val chunks = protectedSentence.split(CLAUSE_SPLIT_REGEX)
+                .map { it.replace('\u0000', ',').trim() }
                 .filter { it.isNotEmpty() }
 
             for (quote in chunks) {
@@ -293,6 +344,7 @@ object HostPulseEngine {
         }
 
         val issues = mutableListOf<ReviewIssue>()
+        val needsReview = mutableListOf<String>()
         for (clause in clauses) {
             if (!clause.hitValues.any { it < 0.0 }) continue
             var cats = clause.categories
@@ -303,7 +355,10 @@ object HostPulseEngine {
                 cats = cats.filter { it != ActionCategory.ROOM }
             }
             if (cats.isEmpty()) {
-                cats = listOf(ActionCategory.STAFF)
+                if (!clause.resolved && !clause.hypothetical) {
+                    needsReview.add(clause.quote)
+                }
+                continue
             }
             for (cat in cats) {
                 val isUrgent = URGENT_REGEX.containsMatchIn(norm(clause.quote))
@@ -338,6 +393,7 @@ object HostPulseEngine {
         val pending = issues.filter { it.isPending }
         val triageCategory = when {
             pending.isNotEmpty() -> ReviewTriageCategory.REAL_PENDING
+            needsReview.isNotEmpty() -> ReviewTriageCategory.INSUFFICIENT
             issues.any { it.resolved } -> ReviewTriageCategory.REAL_RESOLVED
             clauses.any { it.hypothetical } -> ReviewTriageCategory.HYPOTHETICAL
             allHits.isEmpty() -> ReviewTriageCategory.INSUFFICIENT
@@ -350,7 +406,8 @@ object HostPulseEngine {
             aspects = aspects,
             issues = issues,
             pendingIssues = pending,
-            signalCount = allHits.size
+            signalCount = allHits.size,
+            needsReview = needsReview
         )
     }
 
@@ -399,6 +456,20 @@ object HostPulseEngine {
         return category.defaultActionTitle
     }
 
+    fun applyOption(action: RecommendedAction, actionId: String): RecommendedAction? {
+        val option = action.options.firstOrNull { it.actionId == actionId } ?: return null
+        return action.copy(
+            actionId = option.actionId,
+            title = option.title,
+            departmentNameEl = option.departmentNameEl,
+            effortMinutes = option.effortMinutes,
+            costEuros = option.costEuros,
+            matchProbability = option.probability,
+            matchVotes = option.votes,
+            matchApprovals = option.approvals
+        )
+    }
+
     fun buildRecommendations(
         reviews: List<HotelReview>,
         reviewPropertyMap: Map<String, String>,
@@ -407,7 +478,11 @@ object HostPulseEngine {
         checkedReviewIds: Set<String>,
         weights: PriorityWeights,
         limits: PlanLimits,
-        nowMillis: Long
+        nowMillis: Long,
+        knnModel: KnnRecommender? = null,
+        guestPresentMap: Map<String, Boolean> = emptyMap(),
+        managerGoal: ManagerGoal = ManagerGoal.LASTING,
+        decisions: List<ManagerDecision> = emptyList()
     ): List<RecommendedAction> {
         val scopedReviews = reviews.filter { r ->
             selectedPropertyId == HotelProperty.ALL_ID ||
@@ -418,10 +493,12 @@ object HostPulseEngine {
         val candidates = mutableListOf<RecommendedAction>()
 
         for (review in scopedReviews) {
+            if (review.resolved) continue
             val analysis = analysisCache[review.id] ?: continue
             val propId = reviewPropertyMap[review.id] ?: "p1"
             val propName = HotelProperty.displayName(propId)
             val daysAgo = max(0L, (nowMillis - review.stayDateMillis) / DAY_MS)
+            val guestPresent = guestPresentMap[review.id] ?: false
 
             for (issue in analysis.pendingIssues) {
                 val key = actionKey(review.id, issue.category)
@@ -431,6 +508,7 @@ object HostPulseEngine {
                     val otherProp = reviewPropertyMap[other.id] ?: "p1"
                     val otherDaysAgo = (nowMillis - other.stayDateMillis) / DAY_MS
                     otherProp == propId &&
+                        !other.resolved &&
                         otherDaysAgo in 0..30 &&
                         (analysisCache[other.id]?.pendingIssues?.any { it.category == issue.category } == true)
                 }.coerceAtLeast(1)
@@ -440,6 +518,85 @@ object HostPulseEngine {
                     min(recurrence30d, 5) * weights.recurrenceWeight +
                     recencyBonus
                 val score = (rawScore * 10.0).roundToInt() / 10.0
+
+                val catKey = issue.category.name.lowercase(Locale.ROOT)
+                val existingDecision = decisions.firstOrNull { it.key == key }
+                val rejectedIds = existingDecision?.votes
+                    ?.filterValues { it == 0 }
+                    ?.keys
+                    ?.toList()
+                    .orEmpty()
+
+                if (knnModel != null && knnModel.hasCategory(catKey)) {
+                    val profile = knnModel.caseProfile(
+                        propertyId = propId,
+                        severity = issue.severity,
+                        ratingOutOf10 = review.rating,
+                        recurrence30d = recurrence30d,
+                        daysSince = daysAgo.toInt(),
+                        guestPresent = guestPresent,
+                        managerGoal = managerGoal
+                    )
+                    val knnResult = knnModel.recommend(
+                        category = catKey,
+                        profile = profile,
+                        decisions = decisions.filter { it.key != key }
+                    )
+                    val rankedOptions = knnResult.actions
+                        .filterNot { it.id in rejectedIds }
+                        .take(5)
+                        .mapNotNull { scored ->
+                            val spec = knnModel.actionById(scored.id) ?: return@mapNotNull null
+                            ActionOption(
+                                actionId = spec.id,
+                                title = knnModel.actionTitle(spec, issue.quote),
+                                departmentNameEl = spec.department,
+                                effortMinutes = spec.minutes,
+                                costEuros = spec.cost,
+                                probability = scored.probability,
+                                votes = scored.votes,
+                                approvals = scored.approvals
+                            )
+                        }
+                    val topOption = rankedOptions.firstOrNull()
+                    if (topOption != null) {
+                        candidates.add(
+                            RecommendedAction(
+                                key = key,
+                                reviewId = review.id,
+                                propertyId = propId,
+                                propertyName = propName,
+                                guestName = review.guestName,
+                                category = issue.category,
+                                departmentNameEl = topOption.departmentNameEl,
+                                title = topOption.title,
+                                quote = issue.quote,
+                                severity = issue.severity,
+                                effortMinutes = topOption.effortMinutes,
+                                costEuros = topOption.costEuros,
+                                recurrence30d = recurrence30d,
+                                stayDateMillis = review.stayDateMillis,
+                                deadlineLabel = if (issue.severity == 3) "Σήμερα" else "Εντός 48 ωρών",
+                                priorityScore = score,
+                                isAnalysisConfirmed = review.id in checkedReviewIds,
+                                fitsSingleLimits = rankedOptions.any {
+                                    it.effortMinutes <= limits.maxMinutes && it.costEuros <= limits.maxBudgetEuros
+                                },
+                                actionId = topOption.actionId,
+                                matchProbability = topOption.probability,
+                                matchVotes = topOption.votes,
+                                matchApprovals = topOption.approvals,
+                                options = rankedOptions,
+                                rejectedActionIds = rejectedIds,
+                                caseProfile = profile.toList(),
+                                neighbours = knnResult.neighbours,
+                                guestPresent = guestPresent,
+                                managerGoal = managerGoal
+                            )
+                        )
+                        continue
+                    }
+                }
 
                 candidates.add(
                     RecommendedAction(
@@ -461,7 +618,9 @@ object HostPulseEngine {
                         priorityScore = score,
                         isAnalysisConfirmed = review.id in checkedReviewIds,
                         fitsSingleLimits = issue.category.effortMinutes <= limits.maxMinutes &&
-                            issue.category.costEuros <= limits.maxBudgetEuros
+                            issue.category.costEuros <= limits.maxBudgetEuros,
+                        guestPresent = guestPresent,
+                        managerGoal = managerGoal
                     )
                 )
             }
@@ -484,8 +643,23 @@ object HostPulseEngine {
         val selected = mutableListOf<RecommendedAction>()
 
         for (candidate in candidates) {
-            if (selected.size < maxItems &&
-                usedMinutes + candidate.effortMinutes <= limits.maxMinutes &&
+            if (selected.size >= maxItems) break
+            if (candidate.options.isNotEmpty()) {
+                val fittingIdx = candidate.options.indexOfFirst { opt ->
+                    (opt === candidate.options.first() || opt.probability >= 0.5) &&
+                        usedMinutes + opt.effortMinutes <= limits.maxMinutes &&
+                        usedBudget + opt.costEuros <= limits.maxBudgetEuros
+                }
+                if (fittingIdx >= 0) {
+                    val opt = candidate.options[fittingIdx]
+                    val chosen = applyOption(candidate, opt.actionId)
+                        ?.copy(replacedFirst = fittingIdx > 0)
+                        ?: candidate
+                    selected.add(chosen)
+                    usedMinutes += chosen.effortMinutes
+                    usedBudget += chosen.costEuros
+                }
+            } else if (usedMinutes + candidate.effortMinutes <= limits.maxMinutes &&
                 usedBudget + candidate.costEuros <= limits.maxBudgetEuros
             ) {
                 selected.add(candidate)
@@ -517,12 +691,13 @@ object HostPulseEngine {
         }
 
         val currentWindow = scoped.filter { r ->
-            val diffDays = (nowMillis - r.stayDateMillis) / DAY_MS
-            diffDays in 0 until safeWindow
+            val diffMs = nowMillis - r.stayDateMillis
+            diffMs >= 0L && (diffMs / DAY_MS) < safeWindow
         }
         val previousWindow = scoped.filter { r ->
-            val diffDays = (nowMillis - r.stayDateMillis) / DAY_MS
-            diffDays in safeWindow until (2 * safeWindow)
+            val diffMs = nowMillis - r.stayDateMillis
+            val diffDays = diffMs / DAY_MS
+            diffMs >= 0L && diffDays in safeWindow until (2 * safeWindow)
         }
 
         val analysisMap = scoped.associate { it.id to analyzeReviewText(it.reviewText) }

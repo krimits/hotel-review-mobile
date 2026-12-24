@@ -35,10 +35,13 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TaskAlt
+import androidx.compose.material.icons.filled.ThumbDown
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -60,6 +63,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.SuggestionChipDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,6 +116,7 @@ fun ReviewsScreen(
     selectedPropertyId: String,
     reviewPropertyMap: Map<String, String>,
     checkedReviewIds: Set<String>,
+    guestPresentMap: Map<String, Boolean> = emptyMap(),
     assignedTasks: List<AssignedActionTask>,
     recommendations: List<RecommendedAction>,
     isBusy: Boolean,
@@ -128,10 +134,13 @@ fun ReviewsScreen(
     onToggleNeedsConfirmation: (Boolean) -> Unit,
     onClearAllFilters: () -> Unit,
     onConfirmReviewAnalysis: (String) -> Unit,
-    onApproveAndAssignAction: (RecommendedAction) -> Unit,
+    onSetGuestPresent: (String, Boolean) -> Unit = { _, _ -> },
+    onRejectAction: (RecommendedAction, String) -> Unit = { _, _ -> },
+    onRestoreRejected: (String) -> Unit = {},
+    onApproveAndAssignAction: (RecommendedAction, String?) -> Unit,
     onStartTask: (String) -> Unit,
     onCompleteTask: (String) -> Unit,
-    onCreateReviewWithAi: (String, String, ReviewSource, Double, Long, String, () -> Unit) -> Unit,
+    onCreateReviewWithAi: (String, String, ReviewSource, Double, Long, String, Boolean, () -> Unit) -> Unit,
     onUpdateReviewReplyAndResolution: (HotelReview, Boolean, String) -> Unit,
     onRegenerateReply: (HotelReview, Boolean) -> Unit,
     onDeleteReview: (String) -> Unit,
@@ -458,8 +467,8 @@ fun ReviewsScreen(
                 showAddSheet = false
                 onConsumeAddSheetTrigger()
             },
-            onSubmit = { guest, propId, source, rating, dateMs, text ->
-                onCreateReviewWithAi(guest, propId, source, rating, dateMs, text) {
+            onSubmit = { guest, propId, source, rating, dateMs, text, guestPresent ->
+                onCreateReviewWithAi(guest, propId, source, rating, dateMs, text, guestPresent) {
                     showAddSheet = false
                     onConsumeAddSheetTrigger()
                 }
@@ -477,6 +486,7 @@ fun ReviewsScreen(
             review = activeReview,
             propertyName = detailPropDisplay,
             isConfirmed = activeReview.id in checkedReviewIds,
+            guestPresent = guestPresentMap[activeReview.id] ?: false,
             reviewRecommendations = reviewRecs,
             reviewTasks = reviewTasks,
             isBusy = isBusy,
@@ -485,6 +495,9 @@ fun ReviewsScreen(
                 onClearInitialSelectedReview()
             },
             onConfirmAnalysis = { onConfirmReviewAnalysis(activeReview.id) },
+            onToggleGuestPresent = { present -> onSetGuestPresent(activeReview.id, present) },
+            onRejectAction = onRejectAction,
+            onRestoreRejected = onRestoreRejected,
             onApproveAction = onApproveAndAssignAction,
             onStartTask = onStartTask,
             onCompleteTask = onCompleteTask,
@@ -714,13 +727,14 @@ private fun AddReviewAiSheet(
     defaultPropertyId: String,
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onSubmit: (String, String, ReviewSource, Double, Long, String) -> Unit
+    onSubmit: (String, String, ReviewSource, Double, Long, String, Boolean) -> Unit
 ) {
     var guestName by remember { mutableStateOf("") }
     var selectedPropertyId by remember { mutableStateOf(defaultPropertyId) }
     var selectedSource by remember { mutableStateOf(ReviewSource.BOOKING) }
     var ratingSlider by remember { mutableFloatStateOf(7.5f) }
     var reviewText by remember { mutableStateOf("") }
+    var guestPresent by remember { mutableStateOf(false) }
 
     val liveAnalysis = remember(reviewText) {
         if (reviewText.trim().length >= 4) HostPulseEngine.analyzeReviewText(reviewText) else null
@@ -842,10 +856,38 @@ private fun AddReviewAiSheet(
                 }
             }
 
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Επισκέπτης ακόμη στο κατάλυμα",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = "Επηρεάζει τις προτάσεις k-NN (π.χ. αλλαγή δωματίου vs αποζημίωση).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Switch(
+                    checked = guestPresent,
+                    onCheckedChange = { guestPresent = it },
+                    modifier = Modifier.testTag("input_guest_present")
+                )
+            }
+
             OutlinedTextField(
                 value = reviewText,
-                onValueChange = { reviewText = it },
+                onValueChange = { reviewText = it.take(4000) },
                 label = { Text(stringResource(R.string.review_text_label)) },
+                supportingText = {
+                    val hint = if (reviewText.trim().length in 1..3) "Ελάχιστο 4 χαρακτήρες" else "${reviewText.length}/4000"
+                    Text(hint)
+                },
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier
@@ -877,10 +919,13 @@ private fun AddReviewAiSheet(
                             color = previewColor
                         )
                         Text(
-                            text = if (liveAnalysis.pendingIssues.isNotEmpty()) {
-                                "Θα παραχθούν ${liveAnalysis.pendingIssues.size} προτεινόμενες ενέργειες (${liveAnalysis.pendingIssues.joinToString { it.category.departmentNameEl }})."
-                            } else {
-                                "Δεν θα παραχθεί νέα εργασία (μόνο πραγματικά εκκρεμή προβλήματα παράγουν ενέργειες)."
+                            text = when {
+                                liveAnalysis.pendingIssues.isNotEmpty() ->
+                                    "Θα παραχθούν ${liveAnalysis.pendingIssues.size} προτεινόμενες ενέργειες k-NN (${liveAnalysis.pendingIssues.joinToString { it.category.departmentNameEl }})."
+                                liveAnalysis.needsReview.isNotEmpty() ->
+                                    "Χρειάζεται έλεγχος: εντοπίστηκε αρνητικό σχόλιο χωρίς σαφές θέμα (${liveAnalysis.needsReview.joinToString { "«$it»" }})."
+                                else ->
+                                    "Δεν θα παραχθεί νέα εργασία (μόνο πραγματικά εκκρεμή προβλήματα παράγουν ενέργειες)."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
@@ -897,7 +942,8 @@ private fun AddReviewAiSheet(
                         selectedSource,
                         ratingSlider.toDouble(),
                         System.currentTimeMillis(),
-                        reviewText
+                        reviewText,
+                        guestPresent
                     )
                 },
                 enabled = !isBusy && reviewText.trim().length >= 4,
@@ -931,12 +977,16 @@ private fun ReviewDetailSheet(
     review: HotelReview,
     propertyName: String,
     isConfirmed: Boolean,
+    guestPresent: Boolean,
     reviewRecommendations: List<RecommendedAction>,
     reviewTasks: List<AssignedActionTask>,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onConfirmAnalysis: () -> Unit,
-    onApproveAction: (RecommendedAction) -> Unit,
+    onToggleGuestPresent: (Boolean) -> Unit,
+    onRejectAction: (RecommendedAction, String) -> Unit,
+    onRestoreRejected: (String) -> Unit,
+    onApproveAction: (RecommendedAction, String?) -> Unit,
     onStartTask: (String) -> Unit,
     onCompleteTask: (String) -> Unit,
     onSaveReplyAndResolution: (Boolean, String) -> Unit,
@@ -951,10 +1001,17 @@ private fun ReviewDetailSheet(
     val workflow = remember(review.id, review.resolved, reviewTasks, analysis) {
         HostPulseEngine.reviewWorkflowStatus(review, reviewTasks, analysis)
     }
-    var editableReply by remember(review.id, review.suggestedReply) {
+    var editableReply by rememberSaveable(review.id) {
         mutableStateOf(review.suggestedReply)
     }
-    var showDeleteConfirmDialog by remember(review.id) { mutableStateOf(false) }
+    var hasDirtyReply by rememberSaveable(review.id) { mutableStateOf(false) }
+    var pendingRegenFormal by remember(review.id) { mutableStateOf<Boolean?>(null) }
+    var showDeleteConfirmDialog by rememberSaveable(review.id) { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(review.suggestedReply) {
+        if (!hasDirtyReply) {
+            editableReply = review.suggestedReply
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -975,7 +1032,7 @@ private fun ReviewDetailSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(text = review.guestName, style = MaterialTheme.typography.titleLarge)
                     Text(
-                        text = "$propertyName • ${review.sourceEnum.labelEl} • ${review.rating}/10",
+                        text = "$propertyName • ${review.sourceEnum.labelEl} • ${String.format(Locale.US, "%.1f", review.rating)}/10",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1070,6 +1127,56 @@ private fun ReviewDetailSheet(
                             )
                         }
                     }
+
+                    if (analysis.needsReview.isNotEmpty()) {
+                        Surface(
+                            color = SentimentNeutral.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.WarningAmber,
+                                    contentDescription = null,
+                                    tint = SentimentNeutral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Χρειάζεται έλεγχος — αρνητικά σχόλια χωρίς σαφές θέμα: ${analysis.needsReview.joinToString { "«$it»" }}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Επισκέπτης ακόμη στο κατάλυμα",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                text = "Ανακατατάσσει ζωντανά τις προτάσεις k-NN.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = guestPresent,
+                            onCheckedChange = onToggleGuestPresent,
+                            modifier = Modifier.testTag("detail_guest_present")
+                        )
+                    }
                 }
             }
 
@@ -1147,8 +1254,10 @@ private fun ReviewDetailSheet(
                                     modifier = Modifier.padding(12.dp),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    val matchPct = (rec.matchProbability * 100.0).roundToInt().coerceIn(0, 100)
+                                    val matchTag = if (rec.options.isNotEmpty()) " • $matchPct% match" else ""
                                     Text(
-                                        text = "${rec.departmentNameEl} • ${rec.effortMinutes} λ. • ${rec.costEuros}€",
+                                        text = "${rec.departmentNameEl} • ${rec.effortMinutes} λ. • ${rec.costEuros}€$matchTag",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary
                                     )
@@ -1161,14 +1270,45 @@ private fun ReviewDetailSheet(
                                         style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Button(
-                                        onClick = { onApproveAction(rec) },
-                                        enabled = isConfirmed,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(44.dp)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        Text(stringResource(R.string.approve_assign_button))
+                                        Button(
+                                            onClick = { onApproveAction(rec, rec.actionId) },
+                                            enabled = isConfirmed,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                        ) {
+                                            Text(stringResource(R.string.approve_assign_button))
+                                        }
+                                        if (rec.options.size >= 2) {
+                                            OutlinedButton(
+                                                onClick = { onRejectAction(rec, rec.actionId) },
+                                                modifier = Modifier.height(48.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ThumbDown,
+                                                    contentDescription = "Δεν ταιριάζει",
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (rec.rejectedActionIds.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = { onRestoreRejected(rec.key) },
+                                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Restore,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Επαναφορά απορριφθεισών (${rec.rejectedActionIds.size})")
+                                        }
                                     }
                                 }
                             }
@@ -1237,7 +1377,10 @@ private fun ReviewDetailSheet(
 
             OutlinedTextField(
                 value = editableReply,
-                onValueChange = { editableReply = it },
+                onValueChange = {
+                    editableReply = it
+                    hasDirtyReply = it.trim() != review.suggestedReply.trim()
+                },
                 minLines = 3,
                 maxLines = 7,
                 modifier = Modifier.fillMaxWidth()
@@ -1248,14 +1391,20 @@ private fun ReviewDetailSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 OutlinedButton(
-                    onClick = { onRegenerateReply(false) },
+                    onClick = {
+                        if (hasDirtyReply) pendingRegenFormal = false
+                        else onRegenerateReply(false)
+                    },
                     enabled = !isBusy,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(stringResource(R.string.regenerate_reply_warm))
                 }
                 OutlinedButton(
-                    onClick = { onRegenerateReply(true) },
+                    onClick = {
+                        if (hasDirtyReply) pendingRegenFormal = true
+                        else onRegenerateReply(true)
+                    },
                     enabled = !isBusy,
                     modifier = Modifier.weight(1f)
                 ) {
@@ -1288,6 +1437,7 @@ private fun ReviewDetailSheet(
 
                 FilledTonalButton(
                     onClick = {
+                        hasDirtyReply = false
                         onSaveReplyAndResolution(review.resolved, editableReply)
                     },
                     enabled = editableReply.trim() != review.suggestedReply.trim(),
@@ -1326,6 +1476,29 @@ private fun ReviewDetailSheet(
             }
             Spacer(modifier = Modifier.height(18.dp))
         }
+    }
+
+    pendingRegenFormal?.let { formal ->
+        AlertDialog(
+            onDismissRequest = { pendingRegenFormal = null },
+            title = { Text("Αντικατάσταση προσχεδίου;") },
+            text = { Text("Έχετε μη αποθηκευμένες αλλαγές στην απάντηση. Θέλετε να δημιουργηθεί νέο προσχέδιο;") },
+            confirmButton = {
+                Button(onClick = {
+                    pendingRegenFormal = null
+                    editableReply = review.suggestedReply
+                    hasDirtyReply = false
+                    onRegenerateReply(formal)
+                }) {
+                    Text("Αντικατάσταση")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRegenFormal = null }) {
+                    Text(stringResource(R.string.cancel_action))
+                }
+            }
+        )
     }
 
     if (showDeleteConfirmDialog) {

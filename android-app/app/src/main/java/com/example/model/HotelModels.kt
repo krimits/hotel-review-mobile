@@ -257,13 +257,52 @@ data class ReviewIssue(
     val isPending: Boolean get() = !resolved && !hypothetical
 }
 
+enum class ManagerGoal(val raw: String, val labelEl: String) {
+    FAST("fast", "Γρήγορα"),
+    CHEAP("cheap", "Οικονομικά"),
+    LASTING("lasting", "Μόνιμα");
+
+    companion object {
+        fun fromRaw(raw: String?): ManagerGoal =
+            entries.firstOrNull { it.raw.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
+                ?: LASTING
+    }
+}
+
+data class KnnNeighbourSummary(
+    val index: Int,
+    val weight: Int,
+    val own: Boolean,
+    val profile: List<Int>,
+    val votes: List<Int>
+)
+
+data class ManagerDecision(
+    val key: String,
+    val category: String,
+    val profile: List<Int>,
+    val votes: Map<String, Int> // actionId -> 1 (approve) or 0 (reject)
+)
+
+data class ActionOption(
+    val actionId: String,
+    val title: String,
+    val departmentNameEl: String,
+    val effortMinutes: Int,
+    val costEuros: Int,
+    val probability: Double,
+    val votes: Int,
+    val approvals: Int
+)
+
 data class ReviewAnalysisResult(
     val triageCategory: ReviewTriageCategory,
     val overallSentiment: SentimentType,
     val aspects: List<ReviewAspectInsight>,
     val issues: List<ReviewIssue>,
     val pendingIssues: List<ReviewIssue>,
-    val signalCount: Int
+    val signalCount: Int,
+    val needsReview: List<String> = emptyList()
 )
 
 enum class ActionTaskStatus(val labelEl: String) {
@@ -319,7 +358,18 @@ data class RecommendedAction(
     val deadlineLabel: String,
     val priorityScore: Double,
     val isAnalysisConfirmed: Boolean,
-    val fitsSingleLimits: Boolean
+    val fitsSingleLimits: Boolean,
+    val actionId: String = category.name.lowercase(Locale.ROOT),
+    val matchProbability: Double = 0.0,
+    val matchVotes: Int = 0,
+    val matchApprovals: Int = 0,
+    val options: List<ActionOption> = emptyList(),
+    val rejectedActionIds: List<String> = emptyList(),
+    val caseProfile: List<Int> = emptyList(),
+    val neighbours: List<KnnNeighbourSummary> = emptyList(),
+    val guestPresent: Boolean = false,
+    val managerGoal: ManagerGoal = ManagerGoal.LASTING,
+    val replacedFirst: Boolean = false
 )
 
 data class DailyActionPlan(

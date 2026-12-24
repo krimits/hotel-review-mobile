@@ -53,7 +53,8 @@ object ExcelReportGenerator {
         recommendations: List<RecommendedAction> = emptyList(),
         reviewPropertyMap: Map<String, String> = emptyMap(),
         checkedReviewIds: Set<String> = emptySet(),
-        assignedTasks: List<AssignedActionTask> = emptyList()
+        assignedTasks: List<AssignedActionTask> = emptyList(),
+        includePatternsAndActions: Boolean = true
     ): ExcelWorkbookPreview {
         outputFile.parentFile?.mkdirs()
 
@@ -68,12 +69,6 @@ object ExcelReportGenerator {
             recommendations = recommendations,
             assignedTasks = assignedTasks
         )
-        val sheet2 = buildPatternsAndActionsSheet(
-            snapshot = snapshot,
-            patterns = patterns,
-            recommendations = recommendations,
-            assignedTasks = assignedTasks
-        )
         val sheet3 = buildDetailedReviewsSheet(
             reviews = reviews,
             dateFormat = dateFormat,
@@ -81,7 +76,17 @@ object ExcelReportGenerator {
             checkedReviewIds = checkedReviewIds,
             assignedTasks = assignedTasks
         )
-        val sheets = listOf(sheet1, sheet2, sheet3)
+        val sheets = if (includePatternsAndActions) {
+            val sheet2 = buildPatternsAndActionsSheet(
+                snapshot = snapshot,
+                patterns = patterns,
+                recommendations = recommendations,
+                assignedTasks = assignedTasks
+            )
+            listOf(sheet1, sheet2, sheet3)
+        } else {
+            listOf(sheet1, sheet3)
+        }
 
         ZipOutputStream(FileOutputStream(outputFile)).use { zip ->
             writeEntry(zip, "[Content_Types].xml", buildContentTypesXml(sheets.size))
@@ -167,21 +172,21 @@ object ExcelReportGenerator {
         rows.add(
             listOf(
                 ExcelCellData("Θετικές Κριτικές (%)", styleIndex = 3),
-                ExcelCellData("${snapshot.positivePercent}%", numericValue = snapshot.positivePercent.toDouble(), styleIndex = 4),
+                ExcelCellData("${snapshot.positivePercent}%", numericValue = snapshot.positivePercent.toDouble(), styleIndex = 6),
                 ExcelCellData("${snapshot.positiveCount} θετικές κριτικές")
             )
         )
         rows.add(
             listOf(
                 ExcelCellData("Ουδέτερες Κριτικές (%)", styleIndex = 3),
-                ExcelCellData("${snapshot.neutralPercent}%", numericValue = snapshot.neutralPercent.toDouble(), styleIndex = 4),
+                ExcelCellData("${snapshot.neutralPercent}%", numericValue = snapshot.neutralPercent.toDouble(), styleIndex = 6),
                 ExcelCellData("${snapshot.neutralCount} ουδέτερες κριτικές")
             )
         )
         rows.add(
             listOf(
                 ExcelCellData("Αρνητικές Κριτικές (%)", styleIndex = 3),
-                ExcelCellData("${snapshot.negativePercent}%", numericValue = snapshot.negativePercent.toDouble(), styleIndex = 4),
+                ExcelCellData("${snapshot.negativePercent}%", numericValue = snapshot.negativePercent.toDouble(), styleIndex = 6),
                 ExcelCellData("${snapshot.negativeCount} αρνητικές κριτικές")
             )
         )
@@ -195,7 +200,7 @@ object ExcelReportGenerator {
         rows.add(
             listOf(
                 ExcelCellData("Ποσοστό Τακτοποίησης (%)", styleIndex = 3),
-                ExcelCellData("${snapshot.resolutionRatePercent}%", numericValue = snapshot.resolutionRatePercent.toDouble(), styleIndex = 4),
+                ExcelCellData("${snapshot.resolutionRatePercent}%", numericValue = snapshot.resolutionRatePercent.toDouble(), styleIndex = 6),
                 ExcelCellData("${snapshot.resolvedCount} από ${snapshot.totalReviews} τακτοποιήθηκαν")
             )
         )
@@ -288,14 +293,14 @@ object ExcelReportGenerator {
                     else -> "${signal.rateChangePoints} μ.π."
                 }
                 val topQuote = signal.evidence.firstOrNull()?.let {
-                    "«${sanitizeSpreadsheetText(it.quote)}» (${it.propertyName})"
+                    sanitizeSpreadsheetText("«${it.quote}» (${it.propertyName})")
                 } ?: "—"
                 rows.add(
                     listOf(
                         ExcelCellData(signal.aspect.labelEl, styleIndex = 3),
                         ExcelCellData("${signal.negativeCount}", numericValue = signal.negativeCount.toDouble(), styleIndex = 4),
                         ExcelCellData("${signal.totalMentions}", numericValue = signal.totalMentions.toDouble()),
-                        ExcelCellData("${signal.negativeRatePercent}%", numericValue = signal.negativeRatePercent.toDouble()),
+                        ExcelCellData("${signal.negativeRatePercent}%", numericValue = signal.negativeRatePercent.toDouble(), styleIndex = 6),
                         ExcelCellData("${signal.propertyCount}", numericValue = signal.propertyCount.toDouble()),
                         ExcelCellData(deltaStr),
                         ExcelCellData(topQuote, styleIndex = 5)
@@ -428,7 +433,7 @@ object ExcelReportGenerator {
                     ExcelCellData("${stat.complaintCount}", numericValue = stat.complaintCount.toDouble(), styleIndex = 4),
                     ExcelCellData("${stat.urgentCount}", numericValue = stat.urgentCount.toDouble()),
                     ExcelCellData(avgFormatted, numericValue = stat.averageRating),
-                    ExcelCellData("${stat.shareOfReviewsPercent}%", numericValue = stat.shareOfReviewsPercent.toDouble())
+                    ExcelCellData("${stat.shareOfReviewsPercent}%", numericValue = stat.shareOfReviewsPercent.toDouble(), styleIndex = 6)
                 )
             )
         }
@@ -547,6 +552,7 @@ object ExcelReportGenerator {
     private fun buildStylesXml(): String =
         """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>""" +
             """<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">""" +
+            """<numFmts count="1"><numFmt numFmtId="164" formatCode="0&quot;%&quot;"/></numFmts>""" +
             """<fonts count="3">""" +
             """<font><sz val="11"/><color rgb="FF191C1D"/><name val="Calibri"/></font>""" +
             """<font><b/><sz val="12"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>""" +
@@ -563,13 +569,14 @@ object ExcelReportGenerator {
             """<border><left style="thin"><color rgb="FFB0BEC5"/></left><right style="thin"><color rgb="FFB0BEC5"/></right><top style="thin"><color rgb="FFB0BEC5"/></top><bottom style="thin"><color rgb="FFB0BEC5"/></bottom><diagonal/></border>""" +
             """</borders>""" +
             """<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>""" +
-            """<cellXfs count="6">""" +
+            """<cellXfs count="7">""" +
             """<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>""" +
             """<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>""" +
             """<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>""" +
             """<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>""" +
             """<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right"/></xf>""" +
             """<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>""" +
+            """<xf numFmtId="164" fontId="2" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyAlignment="1"><alignment horizontal="right"/></xf>""" +
             """</cellXfs>""" +
             """</styleSheet>"""
 

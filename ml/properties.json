@@ -1,0 +1,12 @@
+{
+ "p1": {"name": "Aegean Blue Suites", "price_tier": 3, "area_type": "island"},
+ "p2": {"name": "Sunlit Lofts Athens", "price_tier": 2, "area_type": "city"},
+ "p3": {"name": "Olive Grove Villas", "price_tier": 2, "area_type": "island"},
+ "p4": {"name": "Meteora View Hotel", "price_tier": 2, "area_type": "mountain"},
+ "p5": {"name": "Portside Rooms", "price_tier": 1, "area_type": "city"},
+ "p6": {"name": "Crete Palm Resort", "price_tier": 3, "area_type": "island"},
+ "p7": {"name": "Ionian Breeze Apts", "price_tier": 2, "area_type": "island"},
+ "p8": {"name": "Acropolis Steps Rooms", "price_tier": 2, "area_type": "city"},
+ "p9": {"name": "Nest Studios Rhodes", "price_tier": 1, "area_type": "island"},
+ "p10": {"name": "Pine Ridge Chalet", "price_tier": 2, "area_type": "mountain"}
+}
