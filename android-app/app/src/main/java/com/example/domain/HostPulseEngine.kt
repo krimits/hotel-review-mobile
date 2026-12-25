@@ -82,7 +82,7 @@ object HostPulseEngine {
     }
 
     private val HYPOTHETICAL_REGEX = Regex(
-        "(?:θα\\s+(?:ηθελα(?!\\s+να\\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\\s+(?:like|prefer)(?!\\s+to\\s+(?:report|mention|point\\s+out))|\\bif\\s+(?:it|something|anything|the\\s+\\w+)\\s+(?:ever\\s+)?(?:break|fail)|αν\\s+(?:χαλασει|σπασει)|υποθετικ)"
+        "(?:θα\\s+(?:ηθελα(?!\\s+να\\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\\s+(?:like|prefer)(?!\\s+to\\s+(?:report|mention|point\\s+out))|\\bif\\s+(?:it|something|anything|the(?:\\s+\\w+){1,4})\\s+(?:ever\\s+)?(?:break|fail)|αν\\s+(?:χαλασει|σπασει)|υποθετικ)"
     )
     private val RESOLVED_REGEX = Regex(
         "(?:διορθωθηκε|επισκευαστηκε|αποκατασταθηκε|λυθηκε|το εφτιαξαν|\\bresolved\\b|was fixed|was repaired)"
@@ -95,12 +95,12 @@ object HostPulseEngine {
         "(?:δεν λειτουργ|δεν δουλευ|not\\s+work|stopped working|no hot water|χωρισ ζεστο νερο|τελειωσ(?:ε|αν)\\s+το\\s+ζεστο\\s+νερο|ran out of hot water|κρυο νερο|cold water)"
     )
     private val URGENT_REGEX = Regex(
-        "(?:μουχλ|filthy|mold|κατσαριδ|κοριοι|κοριουσ|cockroach|bed ?bug|ζεστο νερο|κρυο νερο|hot water|cold water|κλιματισ|air condition|aircon|(?:^|[^a-z])ac(?![a-z])|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|δεν δουλευ|not\\s+work|stopped working)"
+        "(?:μουχλ|μοχλα|filthy|mold|κατσαριδ|κοριοι|κοριουσ|cockroach|bed ?bug|ζεστο νερο|κρυο νερο|hot water|cold water|κλιματισ|air condition|aircon|(?:^|[^a-z])ac(?![a-z])|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|δεν δουλευ|not\\s+work|stopped working)"
     )
 
     private val CATEGORY_KEYWORDS: Map<ActionCategory, List<String>> = mapOf(
         ActionCategory.CLEAN to listOf(
-            "πεντακαθ", "καθαρ", "βρωμ", "μουχλ", "πετσετ", "σεντον", "σκον", "ακαταστατ",
+            "πεντακαθ", "καθαρ", "βρωμ", "μουχλ", "μοχλα", "πετσετ", "σεντον", "σκον", "ακαταστατ",
             "κατσαριδ", "κοριοι", "κοριουσ", "λεκεδ", "unclean", "cockroach", "bedbug", "bed bug", "stain",
             "clean", "dirty", "filthy", "mold", "towel"
         ),
@@ -152,7 +152,7 @@ object HostPulseEngine {
     )
 
     private val NEGATIVE_LEXICON: List<Pair<String, Double>> = listOf(
-        "απαραδεκτ" to -3.0, "βρωμ" to -3.0, "μουχλ" to -3.0,
+        "απαραδεκτ" to -3.0, "βρωμ" to -3.0, "μουχλ" to -3.0, "μοχλα" to -3.0,
         "αγεν" to -2.5, "αθλι" to -3.0, "χαλασ" to -2.5, "σπασ" to -2.5,
         "διαρρο" to -2.5, "βλαβ" to -2.5, "ζημι" to -2.0, "μυρωδ" to -2.0,
         "δυσλειτουργ" to -2.5, "θορυβ" to -2.0, "ακαταστατ" to -2.5, "καθυστερ" to -2.0,
@@ -187,7 +187,8 @@ object HostPulseEngine {
         val categories: List<ActionCategory>,
         val hitValues: List<Double>,
         val hypothetical: Boolean,
-        var resolved: Boolean
+        var resolved: Boolean,
+        val sentenceStart: Int
     )
 
     fun norm(text: String): String {
@@ -228,6 +229,10 @@ object HostPulseEngine {
         }
     }
 
+    private fun isPraise(word: String): Boolean =
+        NEGATIVE_LEXICON.none { (stem, _) -> word.startsWith(stem) && !isExcludedFromStem(word, stem) } &&
+            POSITIVE_LEXICON.any { (stem, _) -> word.startsWith(stem) && !isExcludedFromPositiveStem(word, stem) }
+
     private fun scoreClause(clauseText: String): List<Double> {
         val normalized = norm(clauseText)
         val words = TOKEN_REGEX.findAll(normalized).map { it.value }.toList()
@@ -244,6 +249,15 @@ object HostPulseEngine {
                 ?: continue
             if ((entry.first == "cold" || entry.first == "κρυ") &&
                 COLD_DRINK_REGEX.containsMatchIn(words.getOrNull(i + 1).orEmpty())
+            ) {
+                continue
+            }
+            // «υπέροχη μυρωδιά», «η μυρωδιά ήταν υπέροχη», «μυρωδάτα σεντόνια» are praise.
+            // Praise of something else in the phrase does not count.
+            if (entry.first == "μυρωδ" &&
+                (word.startsWith("μυρωδατ") ||
+                    isPraise(words.getOrNull(i - 1).orEmpty()) ||
+                    (words.getOrNull(i + 1) in setOf("ηταν", "ειναι") && isPraise(words.getOrNull(i + 2).orEmpty())))
             ) {
                 continue
             }
@@ -295,7 +309,8 @@ object HostPulseEngine {
                     categories = cats,
                     hitValues = hits,
                     hypothetical = hypothetical,
-                    resolved = resolved
+                    resolved = resolved,
+                    sentenceStart = sentenceStartIdx
                 )
 
                 if (resolved) {
@@ -345,9 +360,19 @@ object HostPulseEngine {
 
         val issues = mutableListOf<ReviewIssue>()
         val needsReview = mutableListOf<String>()
-        for (clause in clauses) {
+        for ((index, clause) in clauses.withIndex()) {
             if (!clause.hitValues.any { it < 0.0 }) continue
             var cats = clause.categories
+            // «Η τηλεόραση στο δωμάτιο δεν λειτουργεί»: the room is where, not what.
+            if (cats.all { it == ActionCategory.ROOM } && NON_FUNCTIONAL_REGEX.containsMatchIn(norm(clause.quote))) {
+                cats = listOf(ActionCategory.MAINTENANCE)
+            }
+            // «Το πρωινό όμως λιτό»: the topic comes from an earlier phrase of the same sentence.
+            var previous = index - 1
+            while (cats.isEmpty() && previous >= clause.sentenceStart) {
+                cats = clauses[previous].categories
+                previous--
+            }
             if (ActionCategory.MAINTENANCE in cats) {
                 cats = cats.filter { it != ActionCategory.ROOM }
             }
@@ -555,7 +580,8 @@ object HostPulseEngine {
                                 costEuros = spec.cost,
                                 probability = scored.probability,
                                 votes = scored.votes,
-                                approvals = scored.approvals
+                                approvals = scored.approvals,
+                                order = scored.order
                             )
                         }
                     val topOption = rankedOptions.firstOrNull()
