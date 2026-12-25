@@ -948,8 +948,8 @@ private fun RecommendationActionCard(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (!action.isAnalysisConfirmed) {
@@ -959,7 +959,7 @@ private fun RecommendationActionCard(
                             containerColor = MaterialTheme.colorScheme.secondary
                         ),
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(48.dp)
                             .testTag("confirm_analysis_${action.reviewId}")
                     ) {
@@ -979,7 +979,7 @@ private fun RecommendationActionCard(
                     Button(
                         onClick = { onApproveAndAssign(action.actionId) },
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .height(48.dp)
                             .testTag("approve_action_${action.key}")
                     ) {
@@ -997,34 +997,43 @@ private fun RecommendationActionCard(
                     }
                 }
 
-                if (action.options.size >= 2) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (action.options.size >= 2) {
+                        OutlinedButton(
+                            onClick = { onRejectAction(action.actionId) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("reject_action_${action.key}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ThumbDown,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Δεν ταιριάζει", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+
                     OutlinedButton(
-                        onClick = { onRejectAction(action.actionId) },
+                        onClick = onOpenReview,
                         modifier = Modifier
+                            .weight(1f)
                             .height(48.dp)
-                            .testTag("reject_action_${action.key}")
+                            .testTag("open_review_from_action_${action.reviewId}")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.ThumbDown,
-                            contentDescription = "Δεν ταιριάζει",
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
                             modifier = Modifier.size(16.dp)
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Κριτική")
                     }
-                }
-
-                OutlinedButton(
-                    onClick = onOpenReview,
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("open_review_from_action_${action.reviewId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Κριτική")
                 }
             }
         }
@@ -1395,9 +1404,21 @@ private fun AssignedTaskCard(
                     }
                 }
 
+                if (task.status != ActionTaskStatus.OPEN) {
+                    OutlinedButton(
+                        onClick = onOpenReview,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Text("Κριτική")
+                    }
+                }
+            }
+            if (task.status == ActionTaskStatus.OPEN) {
                 OutlinedButton(
                     onClick = onOpenReview,
-                    modifier = Modifier.height(48.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
                 ) {
                     Text("Κριτική")
                 }
