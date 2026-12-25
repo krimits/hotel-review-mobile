@@ -1,6 +1,6 @@
 # Hotel Pulse — Native Android App (V3: k-NN Recommender + Multi-Property + PDF/Excel)
 
-Native Android υλοποίηση του **HostPulse / Hotel Pulse** (Kotlin, Jetpack Compose, Material 3) με **ενσωματωμένο μοντέλο k-NN (`K=25`)** εκπαιδευμένο σε 10.000 συνθετικές αποφάσεις ([`../ml/REPORT.md`](../ml/REPORT.md)). Υποστηρίζει τόσο **άμεση offline δοκιμή (`Demo Mode`) χωρίς ρύθμιση Firebase** όσο και προαιρετική **λειτουργία Cloud** (Google Sign-In, Cloud Firestore, Firebase AI Logic με Gemini).
+Native Android υλοποίηση του **HostPulse / Hotel Pulse** (Kotlin, Jetpack Compose, Material 3) με **ενσωματωμένο μοντέλο k-NN (`K=25`)** εκπαιδευμένο σε 8.000 από τις 10.000 συνθετικές αποφάσεις (οι άλλες 2.000 κρατήθηκαν για την τελική μέτρηση) ([`../ml/REPORT.md`](../ml/REPORT.md)). Υποστηρίζει τόσο **άμεση offline δοκιμή (`Demo Mode`) χωρίς ρύθμιση Firebase** όσο και προαιρετική **λειτουργία Cloud** (Google Sign-In, Cloud Firestore, Firebase AI Logic με Gemini).
 
 ## Τι περιλαμβάνει (5 καρτέλες + Multi-Property Header)
 

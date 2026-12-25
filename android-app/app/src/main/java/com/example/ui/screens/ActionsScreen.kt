@@ -49,6 +49,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -845,6 +846,18 @@ private fun RecommendationActionCard(
                                 ) {
                                     Text("Επιλογή", style = MaterialTheme.typography.labelSmall)
                                 }
+                                IconButton(
+                                    onClick = { onRejectAction(opt.actionId) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("reject_option_${action.key}_${opt.actionId}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.ThumbDown,
+                                        contentDescription = "Δεν ταιριάζει: ${opt.title}",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -861,13 +874,20 @@ private fun RecommendationActionCard(
                         modifier = Modifier.padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        val order = action.options.firstOrNull { it.actionId == action.actionId }?.order ?: -1
+                        val voters = action.neighbours.filter { (it.votes.getOrNull(order) ?: -1) >= 0 }
                         Text(
-                            text = "Κοντινότερα περιστατικά (k-NN, top 5 από ${action.neighbours.size} γείτονες):",
+                            text = if (voters.isEmpty()) {
+                                "Κανένα από τα ${action.neighbours.size} πιο όμοια περιστατικά δεν είχε δει αυτή την ενέργεια."
+                            } else {
+                                "Από τα ${action.neighbours.size} πιο όμοια περιστατικά, ${voters.size} είχαν δει αυτή την ενέργεια και ${action.matchApprovals} την ενέκριναν. Τα πιο όμοια:"
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         val goalLabels = listOf("γρήγορα", "οικονομικά", "μόνιμα")
-                        action.neighbours.take(5).forEach { n ->
+                        voters.take(5).forEach { n ->
+                            val verdict = if (n.votes[order] == 1) "✓ εγκρίθηκε" else "✕ απορρίφθηκε"
                             val simPct = ((n.weight * 100.0) / 480.0).roundToInt().coerceIn(0, 100)
                             val stars = n.profile.getOrElse(1) { 3 }
                             val rec = n.profile.getOrElse(2) { 1 }
@@ -875,7 +895,7 @@ private fun RecommendationActionCard(
                             val goalIdx = n.profile.getOrElse(7) { 2 }.coerceIn(0, 2)
                             val prefix = if (n.own) "Δική σου επιλογή · " else ""
                             Text(
-                                text = "• $prefix$simPct% όμοιο — $stars★, ×$rec αναφ., επισκέπτης $guest, ${goalLabels[goalIdx]}",
+                                text = "• $prefix$simPct% όμοιο — $stars★, ×$rec αναφ., επισκέπτης $guest, ${goalLabels[goalIdx]} — $verdict",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

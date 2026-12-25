@@ -2584,7 +2584,7 @@
               "καθαρ",
               "βρωμ",
               "μουχλ",
-              "μοχλ",
+              "μοχλα",
               "πετσετ",
               "σεντον",
               "σκον",
@@ -2814,7 +2814,12 @@
           ["απαραδεκτ", -3],
           ["βρωμ", -3],
           ["μουχλ", -3],
-          ["μοχλ", -3],
+          ["μοχλα", -3],
+          ["διαρρο", -2.5],
+          ["βλαβ", -2.5],
+          ["ζημι", -2],
+          ["μυρωδ", -2],
+          ["leak", -2.5],
           ["αγεν", -2.5],
           ["αθλι", -3],
           ["χαλασ", -2.5],
@@ -2921,13 +2926,21 @@
           const list = POSITIVE_EXTRA_EXCLUSIONS[stem];
           return Boolean(list && list.some((p) => word.startsWith(p)));
         }
+        const isPraise = (word) =>
+          !NEG.some(
+            ([stem]) => word.startsWith(stem) && !isExcludedFromStem(word, stem),
+          ) &&
+          POS.some(
+            ([stem]) =>
+              word.startsWith(stem) && !isExcludedFromPositiveStem(word, stem),
+          );
         // «κρύα μπίρα», "cold beer": εδώ το κρύο είναι καλό.
         const COLD_DRINK =
           /^(?:beer|drink|wine|beverage|cocktail|lemonade|μπυρ|μπιρ|κρασ|αναψυκτικ|ποτ(?:ο|α|ων)$)/;
         const NON_FUNCTIONAL =
           /(?:δεν λειτουργ|δεν δουλευ|not\s+work|stopped working|no hot water|χωρισ ζεστο νερο|τελειωσ(?:ε|αν)\s+το\s+ζεστο\s+νερο|ran out of hot water|κρυο νερο|cold water)/;
         const URGENT =
-          /(?:μουχλ|μοχλ|filthy|mold|κατσαριδ|κοριοι|κοριουσ|cockroach|bed ?bug|ζεστο νερο|κρυο νερο|hot water|cold water|κλιματισ|air condition|aircon|(?:^|[^a-z])ac(?![a-z])|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|δεν δουλευ|not\s+work|stopped working)/;
+          /(?:μουχλ|μοχλα|filthy|mold|κατσαριδ|κοριοι|κοριουσ|cockroach|bed ?bug|ζεστο νερο|κρυο νερο|hot water|cold water|κλιματισ|air condition|aircon|(?:^|[^a-z])ac(?![a-z])|διαρρο|leak|wifi|wi-fi|δεν λειτουργ|δεν δουλευ|not\s+work|stopped working)/;
         function isExcludedFromStem(word, stem) {
           if (
             EXACT_LEXICON_EXCLUSIONS.has(word) &&
@@ -2983,6 +2996,12 @@
               words.slice(Math.max(0, i - 3), i).some((w) => w.startsWith("τελειωσ"))
             )
               continue;
+            // «υπέροχη μυρωδιά», «μυρωδάτα σεντόνια»: a smell is bad only when nothing praises it.
+            if (
+              entry[0] === "μυρωδ" &&
+              (word.startsWith("μυρωδατ") || words.some(isPraise))
+            )
+              continue;
             const previous = words.slice(Math.max(0, i - 3), i);
             const negated = previous.some((w) => NEGATORS.has(w));
             const intensity =
@@ -3026,7 +3045,8 @@
                 cats = findCategories(quote),
                 hits = scoreClause(quote);
               const hypothetical =
-                /(?:θα (?:ηθελα|προτιμουσα|μπορουσε)|would (?:like|prefer)|if .* (?:break|fail)|αν (?:χαλασει|σπασει)|υποθετικ)/.test(
+                // «Θα ήθελα να επισημάνω…» / "I would like to report…" is a real complaint, not a wish.
+                /(?:θα\s+(?:ηθελα(?!\s+να\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\s+(?:like|prefer)(?!\s+to\s+(?:report|mention|point\s+out))|\bif\s+(?:it|something|anything|the\s+\w+)\s+(?:ever\s+)?(?:break|fail)|αν\s+(?:χαλασει|σπασει)|υποθετικ)/.test(
                   t,
                 );
               const resolved =

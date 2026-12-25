@@ -23,5 +23,21 @@
  {"text": "The room was not clean.", "pending": [["clean", 2]]},
  {"text": "The beautiful access road and great place.", "pending": [], "triage": "positive_comment"},
  {"text": "Ο κλιματισμός ήταν χαλασμένος, αλλά διορθώθηκε από το προσωπικό.", "pending": [], "triage": "real_resolved"},
- {"text": "Είναι πανάκριβο για ό,τι προσφέρει.", "pending": [["value", 2]]}
+ {"text": "Είναι πανάκριβο για ό,τι προσφέρει.", "pending": [["value", 2]]},
+ {"text": "Υπήρχε διαρροή νερού στο μπάνιο.", "pending": [["maintenance", 3]]},
+ {"text": "Water leak in the bathroom.", "pending": [["maintenance", 3]]},
+ {"text": "Υπήρχε βλάβη στο ψυγείο.", "pending": [["maintenance", 2]]},
+ {"text": "Θα ήθελα να επισημάνω ότι το μπάνιο είχε μούχλα.", "pending": [["clean", 3]]},
+ {"text": "I would like to report that the room was dirty.", "pending": [["clean", 2]]},
+ {"text": "Θα ήθελα πιο ήσυχο δωμάτιο.", "pending": [], "triage": "hypothetical"},
+ {"text": "Η τηλεόραση δεν λειτουργεί.", "pending": [["maintenance", 3]]},
+ {"text": "Το πλυντήριο δεν δουλεύει.", "pending": [["maintenance", 3]]},
+ {"text": "Our TV stopped working.", "pending": [["maintenance", 3]]},
+ {"text": "Γρήγορο wifi, ήσυχο δωμάτιο. Το πρωινό όμως λιτό.", "pending": [["food", 2]]},
+ {"text": "Το προσωπικό ήταν αγενές, απαράδεκτο.", "pending": [["staff", 2]]},
+ {"text": "Υπέροχη μυρωδιά από φρέσκο ψωμί στο πρωινό.", "pending": [], "triage": "positive_comment"},
+ {"text": "Μυρωδάτα καθαρά σεντόνια, τέλεια διαμονή.", "pending": [], "triage": "positive_comment"},
+ {"text": "Το δωμάτιο είχε έντονη μυρωδιά.", "pending": [["room", 2]]},
+ {"text": "Ο μοχλός της πόρτας ήταν καλός.", "pending": [], "triage": "positive_comment"},
+ {"text": "Η μόχλα στο μπάνιο ήταν παντού.", "pending": [["clean", 3]]}
 ]

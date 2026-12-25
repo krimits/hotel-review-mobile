@@ -292,7 +292,9 @@ data class ActionOption(
     val costEuros: Int,
     val probability: Double,
     val votes: Int,
-    val approvals: Int
+    val approvals: Int,
+    /** Position of this action in [KnnNeighbourSummary.votes]. */
+    val order: Int = -1
 )
 
 data class ReviewAnalysisResult(
