@@ -82,7 +82,7 @@ object HostPulseEngine {
     }
 
     private val HYPOTHETICAL_REGEX = Regex(
-        "(?:θα\\s+(?:ηθελα(?!\\s+να\\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\\s+(?:like|prefer)(?!\\s+to\\s+(?:report|mention|point\\s+out))|\\bif\\s+(?:it|something|anything|the\\s+\\w+)\\s+(?:ever\\s+)?(?:break|fail)|αν\\s+(?:χαλασει|σπασει)|υποθετικ)"
+        "(?:θα\\s+(?:ηθελα(?!\\s+να\\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\\s+(?:like|prefer)(?!\\s+to\\s+(?:report|mention|point\\s+out))|\\bif\\s+(?:it|something|anything|the(?:\\s+\\w+){1,4})\\s+(?:ever\\s+)?(?:break|fail)|αν\\s+(?:χαλασει|σπασει)|υποθετικ)"
     )
     private val RESOLVED_REGEX = Regex(
         "(?:διορθωθηκε|επισκευαστηκε|αποκατασταθηκε|λυθηκε|το εφτιαξαν|\\bresolved\\b|was fixed|was repaired)"
@@ -252,8 +252,13 @@ object HostPulseEngine {
             ) {
                 continue
             }
-            // «υπέροχη μυρωδιά», «μυρωδάτα σεντόνια»: a smell is bad only when nothing praises it.
-            if (entry.first == "μυρωδ" && (word.startsWith("μυρωδατ") || words.any { isPraise(it) })) {
+            // «υπέροχη μυρωδιά», «η μυρωδιά ήταν υπέροχη», «μυρωδάτα σεντόνια» are praise.
+            // Praise of something else in the phrase does not count.
+            if (entry.first == "μυρωδ" &&
+                (word.startsWith("μυρωδατ") ||
+                    isPraise(words.getOrNull(i - 1).orEmpty()) ||
+                    (words.getOrNull(i + 1) in setOf("ηταν", "ειναι") && isPraise(words.getOrNull(i + 2).orEmpty())))
+            ) {
                 continue
             }
             val prevWindow = words.subList(max(0, i - 3), i)
@@ -358,7 +363,8 @@ object HostPulseEngine {
         for ((index, clause) in clauses.withIndex()) {
             if (!clause.hitValues.any { it < 0.0 }) continue
             var cats = clause.categories
-            if (cats.isEmpty() && NON_FUNCTIONAL_REGEX.containsMatchIn(norm(clause.quote))) {
+            // «Η τηλεόραση στο δωμάτιο δεν λειτουργεί»: the room is where, not what.
+            if (cats.all { it == ActionCategory.ROOM } && NON_FUNCTIONAL_REGEX.containsMatchIn(norm(clause.quote))) {
                 cats = listOf(ActionCategory.MAINTENANCE)
             }
             // «Το πρωινό όμως λιτό»: the topic comes from an earlier phrase of the same sentence.

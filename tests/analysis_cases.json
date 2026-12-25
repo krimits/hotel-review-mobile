@@ -39,5 +39,10 @@
  {"text": "Μυρωδάτα καθαρά σεντόνια, τέλεια διαμονή.", "pending": [], "triage": "positive_comment"},
  {"text": "Το δωμάτιο είχε έντονη μυρωδιά.", "pending": [["room", 2]]},
  {"text": "Ο μοχλός της πόρτας ήταν καλός.", "pending": [], "triage": "positive_comment"},
+ {"text": "Η τηλεόραση στο δωμάτιο δεν λειτουργεί.", "pending": [["maintenance", 3]]},
+ {"text": "The TV in the room stopped working.", "pending": [["maintenance", 3]]},
+ {"text": "Το καθαρό δωμάτιο είχε έντονη μυρωδιά.", "pending": [["clean", 2]]},
+ {"text": "Η μυρωδιά ήταν υπέροχη στο δωμάτιο.", "pending": [], "triage": "positive_comment"},
+ {"text": "If the air conditioner breaks it will be terrible.", "pending": [], "triage": "hypothetical"},
  {"text": "Η μόχλα στο μπάνιο ήταν παντού.", "pending": [["clean", 3]]}
 ]

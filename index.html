@@ -2996,10 +2996,14 @@
               words.slice(Math.max(0, i - 3), i).some((w) => w.startsWith("τελειωσ"))
             )
               continue;
-            // «υπέροχη μυρωδιά», «μυρωδάτα σεντόνια»: a smell is bad only when nothing praises it.
+            // «υπέροχη μυρωδιά», «η μυρωδιά ήταν υπέροχη», «μυρωδάτα σεντόνια» are praise.
+            // Praise of something else in the phrase does not count.
             if (
               entry[0] === "μυρωδ" &&
-              (word.startsWith("μυρωδατ") || words.some(isPraise))
+              (word.startsWith("μυρωδατ") ||
+                isPraise(words[i - 1] || "") ||
+                (/^(?:ηταν|ειναι)$/.test(words[i + 1] || "") &&
+                  isPraise(words[i + 2] || "")))
             )
               continue;
             const previous = words.slice(Math.max(0, i - 3), i);
@@ -3046,7 +3050,7 @@
                 hits = scoreClause(quote);
               const hypothetical =
                 // «Θα ήθελα να επισημάνω…» / "I would like to report…" is a real complaint, not a wish.
-                /(?:θα\s+(?:ηθελα(?!\s+να\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\s+(?:like|prefer)(?!\s+to\s+(?:report|mention|point\s+out))|\bif\s+(?:it|something|anything|the\s+\w+)\s+(?:ever\s+)?(?:break|fail)|αν\s+(?:χαλασει|σπασει)|υποθετικ)/.test(
+                /(?:θα\s+(?:ηθελα(?!\s+να\s+(?:επισημαν|αναφερ|σημειω))|προτιμουσα|μπορουσε)|would\s+(?:like|prefer)(?!\s+to\s+(?:report|mention|point\s+out))|\bif\s+(?:it|something|anything|the(?:\s+\w+){1,4})\s+(?:ever\s+)?(?:break|fail)|αν\s+(?:χαλασει|σπασει)|υποθετικ)/.test(
                   t,
                 );
               const resolved =
@@ -3126,7 +3130,8 @@
           for (const [index, clause] of clauses.entries()) {
             if (!clause.hits.some((h) => h.value < 0)) continue;
             let cats = clause.categories;
-            if (!cats.length && NON_FUNCTIONAL.test(norm(clause.quote)))
+            // «Η τηλεόραση στο δωμάτιο δεν λειτουργεί»: the room is where, not what.
+            if (cats.every((c) => c === "room") && NON_FUNCTIONAL.test(norm(clause.quote)))
               cats = ["maintenance"];
             // «Το δωμάτιο ήταν μικρό, παλιό.»: το θέμα έρχεται από την προηγούμενη φράση.
             for (
