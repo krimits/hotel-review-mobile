@@ -20,7 +20,7 @@
     <string name="nav_reports">Αναφορές</string>
 
     <!-- Dashboard -->
-    <string name="dashboard_export_cta">Εξαγωγή Αναφοράς</string>
+    <string name="dashboard_export_cta">Αναφορά</string>
     <string name="dashboard_add_review">Νέα Κριτική</string>
     <string name="dashboard_seed_demo">Φόρτωση Δείγματος (10 Καταλύματα)</string>
     <string name="dashboard_empty_title">Δεν υπάρχουν καταχωρημένες κριτικές</string>
